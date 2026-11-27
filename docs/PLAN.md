@@ -30,8 +30,8 @@ macOS（2026-11-27、Rust 1.99.0）で確認したことは M0 の各行と `doc
 未確認:
 
 - Windows でのビルドと動作すべて。
-- Windows の IME（macOS はユーザーが確認した。`docs/M0-RESULTS.md`「7」）。
-- 実機での入力の手触り。Windows での OS のライト／ダーク設定への追従（macOS はユーザーが確認した）。
+- Windows の表示倍率 125% / 150% とアイドル時の CPU（IME とダークは macOS と Windows でユーザーが確認した。`docs/M0-RESULTS.md`「7」「12」）。
+- 実機での入力の手触り。
 - 倍率 1 の画面での表示（macOS は倍率 2 だけ確かめた）。
 - `.github/workflows/ci.yml` と `scripts/measure-mem.ps1`（書いただけで動かしていない）。
 
@@ -47,8 +47,7 @@ macOS（2026-11-27、Rust 1.99.0）で確認したことは M0 の各行と `doc
 - [x] `theme::pick_family` が macOS で Hiragino Sans、Windows で Yu Gothic UI を選ぶことを確かめる。
   テスト `picks_the_os_japanese_family` が、この Mac と CI の macOS・Windows（windows-latest）で通った。
   CI の Windows はサーバー版なので、実機での字形は「Windows の確認項目」2 で確かめる。
-- [x] OS のライト／ダークを切り替えると、配色が追従する。macOS はユーザーが確認した。
-  Windows は下の「Windows の確認項目」で確かめる。
+- [x] OS のライト／ダークを切り替えると、配色が追従する。macOS と Windows でユーザーが確認した。
 - [x] macOS で `scripts/measure-mem.sh` を、空・1MB・10MB・小さなファイル 20 個で実行し、値を記録する。
   空が 50.7MB で暫定目標 30MB を超えた。ユーザーの判断でメモリの無駄を直し（D15〜D17）、42.3MB になった。
   さらにユーザーの判断で、目標を「20MB ＋ フレームバッファ 3 枚分」に決め直した（D18。900×600 の Retina で 44.7MB）。
@@ -56,12 +55,21 @@ macOS（2026-11-27、Rust 1.99.0）で確認したことは M0 の各行と `doc
 - [x] `opt-level = 3` と `"s"` で、実行ファイルのサイズ・メモリ・計測モードの値を比べる。`3` に決めた（D9）。
 - [x] ユーザーに macOS での IME 確認を依頼し、結果を記録する（下の一覧）。`docs/M0-RESULTS.md`「7」。
   5 だけ期待と違った（変換中の Ctrl+Tab は IME に渡り、タブが切り替わらない）。修正は不要とユーザーが判断した（D19）。
-- [ ] CI を通し、Windows の成果物（exe）をユーザーに渡して、下の Windows 確認を依頼する。
+- [x] CI を通し、Windows の成果物（exe）をユーザーに渡して、下の Windows 確認を依頼する。
   GitHub の公開リポジトリ `zredjet/memo` を作り（D20）、CI が macOS と Windows で通った（`docs/M0-RESULTS.md`「11」）。
-  ユーザーが Windows で確かめ、3 件の報告があった（「12」）。`measure-mem.ps1` は直した。アイコンへのドラッグで
-  ファイルが開けない件は、CI に引数のファイルの読み込みの確認を足して切り分ける。ほかの項目の結果はまだ聞いていない。
-- [ ] 結果を `docs/M0-RESULTS.md` に書き、`docs/SPEC.md` の目標値を確定する。Q4（フォント）と Q6（上限）の判断材料を示す。
-  macOS の分は書いた。目標値の確定は Windows の計測を待つ（空の状態のフレームバッファの倍数も Windows で決める）。
+  ユーザーが Windows で確かめた（「12」）。`measure-mem.ps1` の構文エラーは直した。アイコンへのドラッグでは開けた
+  （ウィンドウへのドラッグは M3 で作る）。Ctrl+Tab とほかの項目の結果は、まだ聞いていないものがある。
+  CI でも Windows のメモリと入力遅延を測り、引数のファイルを読めることを確かめるようにした（「13」）。
+- [x] 結果を `docs/M0-RESULTS.md` に書き、`docs/SPEC.md` の目標値を確定する。Q4（フォント）と Q6（上限）の判断材料を示す。
+  目標はユーザーが確定した（2026-11-27。起動直後のメモリは D18 の式で、Windows も同じ）。判断材料は `docs/M0-RESULTS.md`「8」。
+
+M0 で残っていること（ユーザーの Windows での手動確認の残り。結果が出たら `docs/M0-RESULTS.md`「12」に書く）:
+
+- 変換していないとき（英数入力）に、Ctrl+Tab でタブが切り替わるか。
+- 表示倍率 125% / 150% で、文字とタブの大きさが適切で、ぼやけないか。
+- タスク マネージャーで、アイドル時の CPU が 0% か。
+
+コンソールが出ないこと、IME のほかの項目、ダーク、大きさの変更は、ユーザーが Windows で確かめた（「12」）。
 - [x] （ユーザーの依頼で追加）メモリの無駄を直す: softbuffer の macOS 実装（D15、`vendor/softbuffer/`）、
   ファイルの読み込み（D16、`memo_core::textfile`）、グリフのキャッシュの上限（D17）。
 - [x] 手動で確かめる: ウィンドウの端をドラッグして大きさを変えたとき、表示が崩れず、ちらつかない（D15 で描画先の扱いを変えたため）。
