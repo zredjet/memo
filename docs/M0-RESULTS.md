@@ -218,9 +218,8 @@ D15 で描画先の扱いを変えたので、人の操作でも確かめる。1
 
 ### Windows（未確認）
 
-IME、ライト／ダーク、`docs/PLAN.md` M0「Windows の確認項目」のいずれも、まだ確かめていない。
-このディレクトリは git のリポジトリではなく、GitHub にもないので、`.github/workflows/ci.yml` を動かせない。
-Windows の exe を作るには、リポジトリを作って GitHub へ置く必要がある（公開すると決めた。`docs/DECISIONS.md` D20）。
+IME、ライト／ダーク、`docs/PLAN.md` M0「Windows の確認項目」のいずれも、まだ確かめていない（ユーザーに依頼中）。
+exe は CI の成果物から取る（「11」）。
 CI が動いたら、`docs/PLAN.md` M0「Windows の確認項目」を依頼する。
 
 ## 8. 判断の材料
@@ -329,4 +328,51 @@ MB は 1,048,576 バイト（vmmap とアクティビティモニタの表示と
 - 余裕は 2MB 前後しかない。M1〜M3 で `muda`、`arboard`、`rfd` などを足したら、900×600 で 44.7MB 以下に収まっているかを確かめる。
 - Linux の値（倍率 1 の 900×600 で 13MB）は、同じ式の目標 26.2MB に収まる。
 - Windows のフレームバッファの倍数は、Windows を測ってから決める。
+
+## 11. CI（2026-11-27）
+
+GitHub の公開リポジトリ `zredjet/memo` に最初のコミットを置き、`.github/workflows/ci.yml` を初めて動かした（`docs/DECISIONS.md` D20）。
+
+| ジョブ | 結果 | 時間 |
+|---|---|---|
+| check (macos-latest) | 成功（fmt、clippy、テスト、リリースビルド、成果物の保存） | 約 3.5 分 |
+| check (windows-latest) | 成功（同上） | 約 3.4 分 |
+
+- 実行: https://github.com/zredjet/memo/actions/runs/45988294498
+- 成果物: `memo-windows-latest`（`memo.exe` の zip、1.1MB）、`memo-macos-latest`（1.1MB）。保存期限は 2027-02-25。
+  取り出すには GitHub へのログインが要る。
+- Windows でもテスト `picks_the_os_japanese_family` が通った（Yu Gothic UI か IBM Plex Sans JP が選ばれた）。
+  `memo_core` のテスト（一時ファイルと rename による書き込み、セッションの読み書き、行の読み込み）も Windows で通った。
+- 注意（警告のみ）: `actions/checkout@v4` と `actions/upload-artifact@v4` が Node.js 20 向けで、Node.js 24 で動かされている。
+  今は動くが、いずれ新しい版へ上げる。
+
+## 12. Windows の実機での確認（2026-11-27、ユーザーが確認）
+
+CI の成果物（`memo-windows-latest`）の exe で、`docs/PLAN.md` M0「Windows の確認項目」を確かめてもらった。報告のあった 3 件:
+
+| 項目 | 結果 | 対応 |
+|---|---|---|
+| IME 5: 変換中の Ctrl+Tab | Ctrl+Tab でタブが切り替わらない | 変換中だけなら macOS と同じで、D19 の範囲（直さない）。変換していないときにも切り替わらないかは未確認（下記）。ユーザーは「最悪そのままでもよい」 |
+| ファイルを `memo.exe` のアイコンにドラッグして開く | ファイルが読み込まれない | 原因は未特定（下記） |
+| `scripts\measure-mem.ps1` | 構文エラーで動かない（文字列の終端が無い） | 直した（下記）。CI で確かめる |
+
+ほかの項目（コンソールが出ないこと、ほかの IME の項目、表示倍率、アイドル時の CPU、ダーク、大きさの変更）は、結果をまだ聞いていない。
+
+### Ctrl+Tab
+
+winit 0.30 の Windows 実装では、Tab キーは Ctrl を押していても `NamedKey::Tab` として届き、Ctrl の状態はキーのイベントより先に届く。
+コードの上では、変換していないときに Ctrl+Tab が効かなくなる理由は見つからなかった。
+Windows の IME は、変換中に IME が使うキーを「IME が処理するキー」（`VK_PROCESSKEY`）に置き換えて渡すので、変換中に効かないのは想定どおり。
+
+### アイコンへのドラッグ
+
+エクスプローラーで exe にファイルをドラッグすると、ファイルのパスが引数として渡される。引数のファイルを開く経路は、
+CI に足した確認（「11」の後の CI。計測モードで引数のファイルを開き、読んだバイト数がファイルの大きさと一致するかを見る）で、
+Windows でも通るかを確かめる。なお、起動しているウィンドウへのドラッグ＆ドロップは未実装（M3）。
+
+### `measure-mem.ps1` の構文エラー
+
+スクリプトが BOM なしの UTF-8 だったため、Windows PowerShell 5.1 が Shift_JIS として読み、日本語の直後の `"` が
+文字の一部として取り込まれて、文字列が閉じなかった。BOM 付きの UTF-8 にした。
+CI の Windows で、Windows PowerShell 5.1 からこのスクリプトを動かすようにした（メモリの値も CI のログに出る）。
 

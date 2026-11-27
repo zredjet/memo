@@ -33,3 +33,46 @@ jobs:
             target/release/memo
             target/release/memo.exe
           if-no-files-found: error
+      # ここから下は M0 の計測と動作確認。値は参考（CI の機械と画面は実機と違う）。
+      # 上の成果物を保存した後に行う（計測モードのビルドが target/release/memo を上書きするため）。
+      - name: 計測用のファイルを作る
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          "$py" scripts/make-testdata.py testdata > /dev/null
+      - name: メモリ（macOS）
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          for f in "" testdata/1mb.txt testdata/10mb.txt; do
+            echo "== ${f:-空}"
+            scripts/measure-mem.sh $f
+          done
+      # Windows PowerShell 5.1 で動かし、スクリプトが読めること（BOM 付き UTF-8）も確かめる。
+      - name: メモリ（Windows）
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          Write-Output "== empty"; scripts\measure-mem.ps1
+          Write-Output "== 1mb"; scripts\measure-mem.ps1 testdata\1mb.txt
+          Write-Output "== 10mb"; scripts\measure-mem.ps1 testdata\10mb.txt
+      # ファイルを引数で渡して起動し、全部読めたことを確かめる（エクスプローラーで exe にドラッグしたときと同じ経路）。
+      - name: 計測モード（引数のファイルの読み込みの確認を兼ねる）
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          cargo build --release -p memo-app --features bench
+          for f in "" testdata/1mb.txt testdata/10mb.txt; do
+            echo "== ${f:-空}"
+            out=$(MEMO_BENCH_KEYS=20 target/release/memo $f 2>&1 > /dev/null)
+            echo "$out"
+            if [ -n "$f" ]; then
+              bytes=$(echo "$out" | sed -n 's/.*text_bytes=\([0-9]*\).*/\1/p')
+              expected=$(wc -c < "$f" | tr -d ' ')
+              if [ "$bytes" != "$expected" ]; then
+                echo "::error::$f を読めていない（text_bytes=$bytes、ファイルは $expected バイト）"
+                exit 1
+              fi
+            fi
+          done

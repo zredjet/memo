@@ -44,8 +44,9 @@ macOS（2026-11-27、Rust 1.99.0）で確認したことは M0 の各行と `doc
 
 - [x] macOS で `cargo build --release` と `cargo test --workspace` が通る。
 - [x] macOS で起動し、日本語が正しい字形で表示される（中国語フォントの字形になっていない）。Retina で文字がぼやけない。
-- [ ] `theme::pick_family` が macOS で Hiragino Sans、Windows で Yu Gothic UI を選ぶことを確かめる。
-  macOS は確認済み（テスト `picks_the_os_japanese_family`）。Windows は CI で同じテストが走れば確かめられる。
+- [x] `theme::pick_family` が macOS で Hiragino Sans、Windows で Yu Gothic UI を選ぶことを確かめる。
+  テスト `picks_the_os_japanese_family` が、この Mac と CI の macOS・Windows（windows-latest）で通った。
+  CI の Windows はサーバー版なので、実機での字形は「Windows の確認項目」2 で確かめる。
 - [x] OS のライト／ダークを切り替えると、配色が追従する。macOS はユーザーが確認した。
   Windows は下の「Windows の確認項目」で確かめる。
 - [x] macOS で `scripts/measure-mem.sh` を、空・1MB・10MB・小さなファイル 20 個で実行し、値を記録する。
@@ -56,7 +57,9 @@ macOS（2026-11-27、Rust 1.99.0）で確認したことは M0 の各行と `doc
 - [x] ユーザーに macOS での IME 確認を依頼し、結果を記録する（下の一覧）。`docs/M0-RESULTS.md`「7」。
   5 だけ期待と違った（変換中の Ctrl+Tab は IME に渡り、タブが切り替わらない）。修正は不要とユーザーが判断した（D19）。
 - [ ] CI を通し、Windows の成果物（exe）をユーザーに渡して、下の Windows 確認を依頼する。
-  GitHub の公開リポジトリ `zredjet/memo` を作って CI を動かす（D20）。
+  GitHub の公開リポジトリ `zredjet/memo` を作り（D20）、CI が macOS と Windows で通った（`docs/M0-RESULTS.md`「11」）。
+  ユーザーが Windows で確かめ、3 件の報告があった（「12」）。`measure-mem.ps1` は直した。アイコンへのドラッグで
+  ファイルが開けない件は、CI に引数のファイルの読み込みの確認を足して切り分ける。ほかの項目の結果はまだ聞いていない。
 - [ ] 結果を `docs/M0-RESULTS.md` に書き、`docs/SPEC.md` の目標値を確定する。Q4（フォント）と Q6（上限）の判断材料を示す。
   macOS の分は書いた。目標値の確定は Windows の計測を待つ（空の状態のフレームバッファの倍数も Windows で決める）。
 - [x] （ユーザーの依頼で追加）メモリの無駄を直す: softbuffer の macOS 実装（D15、`vendor/softbuffer/`）、
@@ -79,7 +82,7 @@ IME の確認項目（人が操作して確かめる。macOS と Windows の両�
 8. macOS: ライブ変換が使える。キーの長押しでアクセント候補が出る。
 9. Windows: 半角／全角キー、変換・無変換キーが効く。
 
-Windows の確認項目（ユーザーが手動で行う）:
+Windows の確認項目（ユーザーが手動で行う。2 の一部と 5 は CI でも確かめる）:
 
 1. exe をダブルクリックして起動する。コンソールウィンドウが出ない。
 2. 日本語が正しい字形で表示される。

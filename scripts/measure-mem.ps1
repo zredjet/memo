@@ -1,9 +1,12 @@
-# リリースビルドを起動し、数秒後のメモリを表示して終了させる（Windows）。
+﻿# リリースビルドを起動し、数秒後のメモリを表示して終了させる（Windows）。
 #
 #   scripts\measure-mem.ps1                空の無題タブ 1 枚
 #   scripts\measure-mem.ps1 a.txt b.txt    ファイルを開いた状態
 #
 # Private がタスク マネージャーの「メモリ」列に近い値。
+#
+# このファイルは BOM 付きの UTF-8 で保存する。BOM が無いと Windows PowerShell 5.1 が Shift_JIS として読み、
+# 日本語の直後の " が文字の一部に取り込まれて、構文エラーになる（docs/M0-RESULTS.md「12」）。
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Files)
 
 $ErrorActionPreference = "Stop"
