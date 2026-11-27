@@ -56,7 +56,7 @@ crates/core/   memo-core。画面に依存しないロジック。単体テス�
 crates/app/    memo-app。ウィンドウ、描画、入力。実行ファイル名は memo。
 docs/          仕様、設計、判断の記録、計画
 scripts/       計測用のスクリプト
-vendor/        手を入れた依存クレート（softbuffer）。変更点と外し方は各ディレクトリの PATCHED.md。fmt / clippy / test の対象外
+vendor/        手を入れた依存クレート（softbuffer、cosmic-text）。変更点と外し方は各ディレクトリの PATCHED.md。fmt / clippy / test の対象外
 ```
 
 新しいロジック（保存、文字コード、検索、状態機械）は `memo-core` に書き、テストを付ける。

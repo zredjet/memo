@@ -16,8 +16,12 @@ repository = "https://github.com/zredjet/memo"
 winit = "0.30"
 # CPU で描いたピクセルをウィンドウへ出す。macOS 実装に手を入れた版を使う（下の [patch.crates-io]）。
 softbuffer = "0.4"
-# 文字の整形・折り返し・編集操作。見えている行だけを整形する使い方をする。
+# 文字の整形・折り返し・編集操作。見えている行だけを整形する使い方をする。編集操作に手を入れた版を使う（下の [patch.crates-io]）。
 cosmic-text = "0.19"
+# クリップボード（docs/DECISIONS.md D10）。画像を扱わないので既定の feature（image-data）を切る。
+arboard = { version = "3.7", default-features = false }
+# OS 標準のメニュー（docs/DECISIONS.md D10）。Linux の GTK（既定の feature）は使わない。
+muda = { version = "0.20", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -33,3 +37,7 @@ strip = true
 # 0.4.8 の macOS 実装は描くたびに画面と同じ大きさの配列を確保し、メモリにフレームバッファが約 4 枚分載る。
 # 配列を使い回す変更を当てた版（docs/DECISIONS.md D15、vendor/softbuffer/PATCHED.md）。次の版が出たら外す。
 softbuffer = { path = "vendor/softbuffer" }
+# 0.19.0 は、複数行の削除と挿入に行数の 2 乗の時間がかかり（10MB の全削除で 31 秒。D21）、
+# 見えなくなった行の整形結果を手放さない（10MB を最後までスクロールして 3.0GB。D26）。
+# その 2 点を直した版（vendor/cosmic-text/PATCHED.md）。次の版が出たら外す。
+cosmic-text = { path = "vendor/cosmic-text" }

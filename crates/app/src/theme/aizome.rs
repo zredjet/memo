@@ -11,6 +11,7 @@ pub const LIGHT: Theme = Theme {
     surface: hex(0xffffff),       // sumi-0
     surface_hover: hex(0xeef0f4), // sumi-100
     border: hex(0xdfe3ea),        // sumi-200
+    border_strong: hex(0x89909a), // sumi-400
     text: hex(0x161e2d),          // sumi-900
     text_muted: hex(0x59616d),    // sumi-600
     primary: hex(0x13316d),       // ai-800
@@ -23,6 +24,7 @@ pub const DARK: Theme = Theme {
     surface: hex(0x161e2d),       // sumi-900
     surface_hover: hex(0x202837), // sumi-850
     border: hex(0x2e3644),        // sumi-800
+    border_strong: hex(0x6e7581), // sumi-500
     text: hex(0xf6f7fa),          // sumi-50
     text_muted: hex(0xc5cbd4),    // sumi-300
     primary: hex(0x91bbed),       // ai-300

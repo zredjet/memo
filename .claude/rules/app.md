@@ -6,7 +6,8 @@ paths:
 # 描画と入力のコードを触るときの規則
 
 依存の版は winit 0.30、softbuffer 0.4、cosmic-text 0.19。API は版ごとに変わるので、記憶で書かない。
-softbuffer は `vendor/softbuffer/`（macOS 実装に手を入れた 0.4.8）を使う。変えるときは `vendor/softbuffer/PATCHED.md` も直す。
+softbuffer は `vendor/softbuffer/`（macOS 実装に手を入れた 0.4.8）、cosmic-text は `vendor/cosmic-text/`（複数行の削除と挿入に手を入れた 0.19.0）を使う。
+変えるときは、それぞれの `PATCHED.md` も直す。
 使う前に `~/.cargo/registry/src/*/<クレート名>-<版>/` のソースか docs.rs の該当版で確かめる。
 
 ## 整形は見えている行だけ
@@ -16,6 +17,7 @@ softbuffer は `vendor/softbuffer/`（macOS 実装に手を入れた 0.4.8）を
 - `Buffer::set_size` で高さを決めてから行を渡す（`Doc::new`）。順序を逆にしない。
 - 本文は `doc::read_lines` で 1 行ずつ作る。`Buffer::set_text` に全文を渡さない（全文の文字列と、伸ばすたびに作り直す行の配列がメモリに残る。D16）。
 - 編集やスクロールの後は `shape_as_needed(fonts, true)` を呼ぶ。`Doc` のメソッドはすべてこれを通している。
+- 行の整形結果を捨てるときは `BufferLine::release_shaping` を使う。`reset_shaping` は結果を持ち続け、メモリを返さない（D26）。
 - `buffer.lines` を全部回して `shape` や `layout` を呼ばない。全文の幅や高さが必要になる設計を選ばない。
 - スクロールバーの位置は行番号から求める（全行の高さを合計しない）。
 
@@ -33,6 +35,9 @@ softbuffer は `vendor/softbuffer/`（macOS 実装に手を入れた 0.4.8）を
 ## 入力
 
 - 文字の挿入は `App::insert_text` を通す。未保存の印、再描画、自動保存の起点をここに集める。
+- 本文を変える操作は `Doc` のメソッド（`type_text`、`edit_key`、`paste`、`delete_selection`）を通す。履歴に記録される。
+  `Editor` を直接触って本文を変えない（アンドゥで戻せなくなる）。本文を変えない操作は `navigate` / `click` / `drag`。
+- メニューとショートカットは `Command` に足す（`command.rs`）。キーの割り当ては `command::for_key`、メニューの項目は `menu.rs`。
 - ショートカットの修飾キーは、macOS では Cmd、それ以外では Ctrl（`on_key` の `command`）。
 - IME まわり（`Ime::Preedit` / `Ime::Commit` / `set_ime_cursor_area`）を変えたら、
   docs/PLAN.md の IME 確認項目をユーザーに依頼する。自動では確かめられない。

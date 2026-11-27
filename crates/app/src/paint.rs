@@ -22,7 +22,7 @@ impl Rect {
             && y < (self.y + self.h) as f32
     }
 
-    fn intersect(&self, other: &Rect) -> Rect {
+    pub fn intersect(&self, other: &Rect) -> Rect {
         let x0 = self.x.max(other.x);
         let y0 = self.y.max(other.y);
         let x1 = (self.x + self.w).min(other.x + other.w);

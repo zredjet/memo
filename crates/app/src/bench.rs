@@ -6,6 +6,11 @@
 //! - `page_ms`: PageDown で 1 画面進めて全面を描き直すまで（新しい行の整形を含む）
 //! - `tab_switch_ms`: 開いたファイルのタブと空のタブを切り替えて全面を描き直すまで
 //!
+//! `MEMO_BENCH_SCROLL=1` を付けて起動すると、本文を 1 フレームに 1 画面ずつ最後まで送り、終えたら
+//! かかった時間とグリフのキャッシュの大きさを標準エラーへ出して、そのまま待つ。
+//! 送り終えた後のメモリを `scripts/measure-mem.sh` で外から測る（`MEMO_WAIT` を送り終える時間より長くする）。
+//! `MEMO_BENCH_ZOOM=<百分率>` で、本文の拡大率を変えてから始める。
+//!
 //! 変更の前後を比べる用途で使う。メモリは `scripts/measure-mem.sh` で測る。
 
 use std::time::{Duration, Instant};
@@ -16,6 +21,48 @@ use crate::App;
 
 pub fn requested_keys() -> Option<usize> {
     std::env::var("MEMO_BENCH_KEYS").ok()?.parse().ok()
+}
+
+pub fn requested_zoom() -> Option<u16> {
+    std::env::var("MEMO_BENCH_ZOOM").ok()?.parse().ok()
+}
+
+/// 最後まで送る計測の途中経過。
+pub struct Scroll {
+    pages: usize,
+    started: Instant,
+}
+
+pub fn requested_scroll() -> Option<Scroll> {
+    (std::env::var("MEMO_BENCH_SCROLL").ok()? == "1").then(|| Scroll {
+        pages: 0,
+        started: Instant::now(),
+    })
+}
+
+/// 1 画面送る。まだ続けるなら真。最後まで来たら結果を出して偽。
+pub fn scroll_step(app: &mut App, scroll: &mut Scroll) -> bool {
+    app.with_doc(|doc, fonts, _| doc.move_caret(fonts, Motion::PageDown, false));
+    scroll.pages += 1;
+    // 最後の行が見えるまで続ける（PageDown は、最初はカーソルだけが画面の下端へ動く）。
+    let lines = app.tabs[app.active]
+        .doc
+        .as_ref()
+        .map(|doc| doc.scroll_lines());
+    if lines.is_some_and(|lines| lines.first + lines.visible < lines.total) {
+        return true;
+    }
+    let images = app.swash.image_cache.values().flatten();
+    let (count, bytes) = images.fold((0, 0), |(count, bytes), image| {
+        (count + 1, bytes + image.data.len())
+    });
+    eprintln!(
+        "bench: scrolled pages={} ms={} zoom={} glyph_images={count} glyph_bytes={bytes}",
+        scroll.pages,
+        scroll.started.elapsed().as_millis(),
+        app.zoom,
+    );
+    false
 }
 
 pub fn run(app: &mut App, keys: usize) {
@@ -34,9 +81,7 @@ pub fn run(app: &mut App, keys: usize) {
         app.redraw();
     });
     let page = sample(keys, || {
-        app.with_doc(false, |doc, fonts| {
-            doc.move_caret(fonts, Motion::PageDown, false)
-        });
+        app.with_doc(|doc, fonts, _| doc.move_caret(fonts, Motion::PageDown, false));
         app.redraw();
     });
 

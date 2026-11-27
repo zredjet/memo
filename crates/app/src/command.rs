@@ -1,0 +1,287 @@
+//! メニューとショートカットから呼ぶ操作。キーの組み合わせとメニューの項目は、どちらもここの `Command` に行き着く。
+
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+use crate::App;
+use crate::layout;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    NewTab,
+    CloseTab,
+    NextTab,
+    PrevTab,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    ToggleWrap,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Quit,
+}
+
+impl Command {
+    pub const ALL: [Command; 15] = [
+        Command::NewTab,
+        Command::CloseTab,
+        Command::NextTab,
+        Command::PrevTab,
+        Command::Undo,
+        Command::Redo,
+        Command::Cut,
+        Command::Copy,
+        Command::Paste,
+        Command::SelectAll,
+        Command::ToggleWrap,
+        Command::ZoomIn,
+        Command::ZoomOut,
+        Command::ZoomReset,
+        Command::Quit,
+    ];
+
+    /// メニューの項目の ID。
+    pub fn id(self) -> &'static str {
+        match self {
+            Command::NewTab => "new-tab",
+            Command::CloseTab => "close-tab",
+            Command::NextTab => "next-tab",
+            Command::PrevTab => "prev-tab",
+            Command::Undo => "undo",
+            Command::Redo => "redo",
+            Command::Cut => "cut",
+            Command::Copy => "copy",
+            Command::Paste => "paste",
+            Command::SelectAll => "select-all",
+            Command::ToggleWrap => "toggle-wrap",
+            Command::ZoomIn => "zoom-in",
+            Command::ZoomOut => "zoom-out",
+            Command::ZoomReset => "zoom-reset",
+            Command::Quit => "quit",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Command> {
+        Command::ALL.into_iter().find(|command| command.id() == id)
+    }
+}
+
+/// ショートカットの修飾キー。macOS では Cmd、それ以外では Ctrl（docs/SPEC.md「ショートカット」）。
+pub fn command_key(modifiers: ModifiersState) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.super_key()
+    } else {
+        modifiers.control_key()
+    }
+}
+
+/// キーの組み合わせに当たる操作。
+pub fn for_key(key: &Key, modifiers: ModifiersState) -> Option<Command> {
+    let shift = modifiers.shift_key();
+    // タブの巡回は macOS でも Ctrl+Tab（Cmd+Tab は OS がアプリ切り替えに使う）。
+    if modifiers.control_key() && *key == Key::Named(NamedKey::Tab) {
+        return Some(if shift {
+            Command::PrevTab
+        } else {
+            Command::NextTab
+        });
+    }
+    if !command_key(modifiers) {
+        return None;
+    }
+    let Key::Character(text) = key else {
+        return None;
+    };
+    let is = |name: &str| text.eq_ignore_ascii_case(name);
+    let command = if is("n") && !shift {
+        Command::NewTab
+    } else if is("w") && !shift {
+        Command::CloseTab
+    } else if is("a") && !shift {
+        Command::SelectAll
+    } else if is("x") && !shift {
+        Command::Cut
+    } else if is("c") && !shift {
+        Command::Copy
+    } else if is("v") && !shift {
+        Command::Paste
+    } else if is("z") {
+        if shift { Command::Redo } else { Command::Undo }
+    } else if is("+") || is("=") || is(";") {
+        // 「+」は US 配列では Shift+=、JIS 配列では Shift+; で打つ。Shift なしでも拡大にする。
+        Command::ZoomIn
+    } else if is("-") && !shift {
+        Command::ZoomOut
+    } else if is("0") && !shift {
+        Command::ZoomReset
+    } else if is("y") && !shift && !cfg!(target_os = "macos") {
+        // Windows の慣習。macOS の Cmd+Y はやり直しではない。
+        Command::Redo
+    } else {
+        return None;
+    };
+    Some(command)
+}
+
+impl App {
+    pub(crate) fn run(&mut self, command: Command) {
+        match command {
+            Command::NewTab => self.new_tab(),
+            Command::CloseTab => self.close_tab(self.active),
+            Command::NextTab | Command::PrevTab => {
+                let count = self.tabs.len();
+                let step = if command == Command::PrevTab {
+                    count - 1
+                } else {
+                    1
+                };
+                self.activate((self.active + step) % count);
+            }
+            Command::Undo => self.with_doc(|doc, fonts, _| {
+                doc.undo(fonts);
+            }),
+            Command::Redo => self.with_doc(|doc, fonts, _| {
+                doc.redo(fonts);
+            }),
+            Command::Cut => {
+                // クリップボードに入ったことを確かめてから消す。入らなければ本文はそのまま。
+                if let Some(text) = self.selected_text()
+                    && self.set_clipboard(text)
+                {
+                    self.with_doc(|doc, fonts, now_ms| doc.delete_selection(fonts, now_ms));
+                }
+            }
+            Command::Copy => {
+                if let Some(text) = self.selected_text() {
+                    self.set_clipboard(text);
+                }
+            }
+            Command::Paste => {
+                let Some(text) =
+                    self.clipboard()
+                        .and_then(|clipboard| match clipboard.get_text() {
+                            Ok(text) => Some(text),
+                            Err(error) => {
+                                // 文字列以外（画像など）が入っているときもここに来る。
+                                eprintln!("クリップボードから文字列を読めません: {error}");
+                                None
+                            }
+                        })
+                else {
+                    return;
+                };
+                self.with_doc(|doc, fonts, now_ms| doc.paste(fonts, &text, now_ms));
+            }
+            Command::SelectAll => self.with_doc(|doc, fonts, _| doc.select_all(fonts)),
+            Command::ToggleWrap => {
+                self.wrap = !self.wrap;
+                if let Some(menu) = &self.menu {
+                    menu.set_wrap(self.wrap);
+                }
+                self.prepare_active();
+                self.request_redraw();
+            }
+            Command::ZoomIn => self.set_zoom(layout::step_zoom(self.zoom, 1)),
+            Command::ZoomOut => self.set_zoom(layout::step_zoom(self.zoom, -1)),
+            Command::ZoomReset => self.set_zoom(layout::ZOOM_DEFAULT),
+            Command::Quit => self.quit_requested = true,
+        }
+    }
+
+    fn set_zoom(&mut self, zoom: u16) {
+        if zoom != self.zoom {
+            self.zoom = zoom;
+            self.prepare_active();
+            self.request_redraw();
+        }
+    }
+
+    fn selected_text(&self) -> Option<String> {
+        self.tabs.get(self.active)?.doc.as_ref()?.copy()
+    }
+
+    /// クリップボードを、初めて使うときに用意する（起動時には作らない）。
+    fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
+        if self.clipboard.is_none() {
+            match arboard::Clipboard::new() {
+                Ok(clipboard) => self.clipboard = Some(clipboard),
+                Err(error) => {
+                    eprintln!("クリップボードを使えません: {error}");
+                    return None;
+                }
+            }
+        }
+        self.clipboard.as_mut()
+    }
+
+    /// 文字列をクリップボードに入れる。入ったら真。
+    fn set_clipboard(&mut self, text: String) -> bool {
+        // 本文の行は LF でつながって渡ってくる。Windows のアプリの多くは、クリップボードの改行を CRLF と見なす。
+        let text = if cfg!(windows) {
+            text.replace('\n', "\r\n")
+        } else {
+            text
+        };
+        let Some(clipboard) = self.clipboard() else {
+            return false;
+        };
+        match clipboard.set_text(text) {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("クリップボードに入れられません: {error}");
+                false
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_ids_are_unique_and_map_back() {
+        for command in Command::ALL {
+            assert_eq!(Command::from_id(command.id()), Some(command));
+        }
+        let mut ids: Vec<_> = Command::ALL.iter().map(|command| command.id()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), Command::ALL.len());
+    }
+
+    #[test]
+    fn shortcuts_use_the_platform_command_key() {
+        let command = if cfg!(target_os = "macos") {
+            ModifiersState::SUPER
+        } else {
+            ModifiersState::CONTROL
+        };
+        let key = |text: &str| Key::Character(text.into());
+        assert_eq!(for_key(&key("z"), command), Some(Command::Undo));
+        assert_eq!(
+            for_key(&key("Z"), command | ModifiersState::SHIFT),
+            Some(Command::Redo)
+        );
+        assert_eq!(for_key(&key("v"), command), Some(Command::Paste));
+        assert_eq!(
+            for_key(&key("+"), command | ModifiersState::SHIFT),
+            Some(Command::ZoomIn)
+        );
+        assert_eq!(for_key(&key(";"), command), Some(Command::ZoomIn));
+        assert_eq!(for_key(&key("z"), ModifiersState::empty()), None);
+        // タブの巡回は、macOS でも Ctrl+Tab。
+        let tab = Key::Named(NamedKey::Tab);
+        assert_eq!(
+            for_key(&tab, ModifiersState::CONTROL),
+            Some(Command::NextTab)
+        );
+        assert_eq!(
+            for_key(&tab, ModifiersState::CONTROL | ModifiersState::SHIFT),
+            Some(Command::PrevTab)
+        );
+    }
+}

@@ -24,9 +24,11 @@ pub struct Theme {
     pub surface_hover: Color,
     /// タブバーと編集領域の区切り線。
     pub border: Color,
+    /// スクロールバーのつまみ。
+    pub border_strong: Color,
     /// 本文。マウスが乗ったタブの名前。
     pub text: Color,
-    /// 選択されていないタブの名前、「×」と「+」。
+    /// 選択されていないタブの名前、「×」と「+」。マウスが乗ったスクロールバーのつまみ。
     pub text_muted: Color,
     /// カーソル。
     pub primary: Color,
@@ -133,8 +135,19 @@ mod tests {
                 let ratio = contrast(foreground, background);
                 assert!(ratio >= 4.5, "{name}: {pair} が {ratio:.2}:1");
             }
-            let caret = contrast(theme.primary, theme.surface);
-            assert!(caret >= 3.0, "{name}: カーソルが {caret:.2}:1");
+            let cues = [
+                ("caret on surface", theme.primary, theme.surface),
+                ("scrollbar on surface", theme.border_strong, theme.surface),
+                (
+                    "hovered scrollbar on surface",
+                    theme.text_muted,
+                    theme.surface,
+                ),
+            ];
+            for (cue, foreground, background) in cues {
+                let ratio = contrast(foreground, background);
+                assert!(ratio >= 3.0, "{name}: {cue} が {ratio:.2}:1");
+            }
         }
     }
 }

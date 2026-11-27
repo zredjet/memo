@@ -7,12 +7,15 @@
 use std::io::{self, BufRead, Seek};
 
 use cosmic_text::{
-    Action, Attrs, AttrsList, Buffer, BufferLine, Color, Cursor, Edit, Editor, FontSystem,
-    LineEnding, Metrics, Motion, Selection, Shaping, SwashCache, Wrap,
+    Action, Affinity, Attrs, AttrsList, Buffer, BufferLine, Change, Color, Cursor, Edit, Editor,
+    FontSystem, LineEnding, Metrics, Motion, Selection, Shaping, SwashCache, Wrap,
 };
+use memo_core::history::{self, History, Kind, Pos};
+use memo_core::select;
 use memo_core::textfile::{self, LineEnd, ReadSummary};
 
 use crate::paint::{Canvas, Rect};
+use crate::scrollbar;
 
 /// 本文の行。`Buffer::set_text` を使わずに作る（`read_lines`）。
 pub type Lines = Vec<BufferLine>;
@@ -59,38 +62,156 @@ pub fn read_lines<R: BufRead + Seek>(
 
 pub struct Doc {
     editor: Editor<'static>,
+    /// 元に戻す／やり直すの履歴。タブごとに持つ（D5）。
+    history: History,
+    /// ダブルクリックで選んだ語の範囲。続けてドラッグしても、この語は選んだままにする。
+    word_anchor: Option<(Cursor, Cursor)>,
 }
 
 impl Doc {
-    pub fn new(fonts: &mut FontSystem, lines: Lines, metrics: Metrics, area: Rect) -> Self {
+    /// `wrap` が偽なら折り返さない（`set_view`）。
+    pub fn new(
+        fonts: &mut FontSystem,
+        lines: Lines,
+        metrics: Metrics,
+        area: Rect,
+        wrap: bool,
+    ) -> Self {
         let mut buffer = Buffer::new_empty(metrics);
         // 順序が重要。高さを決めてから行を渡す。高さが未設定だと全行が整形され、メモリが本文の数百倍になる。
         buffer.set_size(Some(area.w as f32), Some(area.h as f32));
-        buffer.set_wrap(Wrap::WordOrGlyph);
+        buffer.set_wrap(wrap_mode(wrap));
         buffer.lines = lines;
         buffer.set_redraw(true);
         let mut doc = Self {
             editor: Editor::new(buffer),
+            history: History::new(),
+            word_anchor: None,
         };
         doc.shape(fonts);
         doc
     }
 
     /// ウィンドウサイズや倍率が変わったとき、およびタブをアクティブにしたときに呼ぶ。
-    pub fn set_view(&mut self, fonts: &mut FontSystem, metrics: Metrics, area: Rect) {
+    /// `wrap` が偽なら折り返さず、横にスクロールする。
+    pub fn set_view(&mut self, fonts: &mut FontSystem, metrics: Metrics, area: Rect, wrap: bool) {
         self.editor.with_buffer_mut(|buffer| {
             buffer.set_metrics_and_size(metrics, Some(area.w as f32), Some(area.h as f32));
+            buffer.set_wrap(wrap_mode(wrap));
+            if wrap {
+                let mut scroll = buffer.scroll();
+                scroll.horizontal = 0.0;
+                buffer.set_scroll(scroll);
+            }
         });
         self.shape(fonts);
     }
 
-    pub fn action(&mut self, fonts: &mut FontSystem, action: Action) {
+    /// 横のスクロール量（折り返さないとき）。cosmic-text 0.19 はカーソルに合わせてこの値を変えるが、
+    /// 描画とクリックの位置には使わないので、ここで足し引きする。
+    fn horizontal(&self) -> i32 {
+        self.editor
+            .with_buffer(|buffer| buffer.scroll().horizontal.round() as i32)
+    }
+
+    /// 横にスクロールする（折り返さないとき）。見えている行の幅より先へは動かさない。
+    pub fn scroll_horizontally(&mut self, fonts: &mut FontSystem, pixels: f32) {
+        self.editor.with_buffer_mut(|buffer| {
+            if buffer.wrap() != Wrap::None {
+                return;
+            }
+            let width = buffer.size().0.unwrap_or(0.0);
+            let widest = buffer
+                .layout_runs()
+                .map(|run| run.line_w)
+                .fold(0.0, f32::max);
+            let mut scroll = buffer.scroll();
+            scroll.horizontal = (scroll.horizontal + pixels).clamp(0.0, (widest - width).max(0.0));
+            buffer.set_scroll(scroll);
+        });
+        self.shape(fonts);
+    }
+
+    /// 本文を変えない操作（クリック、ドラッグ、スクロール、カーソル移動）。
+    /// スクロール以外は、次の入力を直前の入力とまとめないようにする。
+    pub fn navigate(&mut self, fonts: &mut FontSystem, action: Action) {
+        if !matches!(action, Action::Scroll { .. }) {
+            self.history.break_group();
+        }
         self.editor.action(fonts, action);
         self.shape(fonts);
     }
 
-    pub fn insert_str(&mut self, fonts: &mut FontSystem, text: &str) {
-        self.editor.insert_string(text, None);
+    /// 編集領域の中のクリック（`x`、`y` は編集領域の左上から）。`count` は連続したクリックの回数で、
+    /// 1 回目はカーソルを置き、2 回目は語を、3 回目は行を選ぶ。`extend` が真なら選択範囲を伸ばす（Shift + クリック）。
+    pub fn click(&mut self, fonts: &mut FontSystem, x: i32, y: i32, count: u8, extend: bool) {
+        let x = x + self.horizontal();
+        self.history.break_group();
+        self.word_anchor = None;
+        if extend {
+            // 選択範囲が無ければ、今のカーソルの位置から選ぶ。
+            self.editor.action(fonts, Action::Drag { x, y });
+        } else {
+            match count {
+                2 => {
+                    self.editor.action(fonts, Action::Click { x, y });
+                    self.select_word();
+                }
+                3 => self.editor.action(fonts, Action::TripleClick { x, y }),
+                _ => self.editor.action(fonts, Action::Click { x, y }),
+            }
+        }
+        self.shape(fonts);
+    }
+
+    /// カーソルの位置の語を選ぶ。語の区切りは `memo_core::select::word_at`（日本語は文字の種類で区切る）。
+    fn select_word(&mut self) {
+        let cursor = self.editor.cursor();
+        // 文字の右半分をクリックすると、カーソルはその文字の後ろに来る（`Affinity::Before`）。選ぶのはその文字の語。
+        let probe = if cursor.affinity == Affinity::Before {
+            cursor.index.saturating_sub(1)
+        } else {
+            cursor.index
+        };
+        let range = self
+            .editor
+            .with_buffer(|buffer| select::word_at(buffer.lines[cursor.line].text(), probe));
+        if range.is_empty() {
+            return;
+        }
+        let (start, end) = (
+            Cursor::new(cursor.line, range.start),
+            Cursor::new(cursor.line, range.end),
+        );
+        self.editor.set_selection(Selection::Normal(start));
+        self.editor.set_cursor(end);
+        self.word_anchor = Some((start, end));
+    }
+
+    /// ボタンを押したままマウスを動かした（`x`、`y` は編集領域の左上から）。選択範囲を伸ばす。
+    pub fn drag(&mut self, fonts: &mut FontSystem, x: i32, y: i32) {
+        let x = x + self.horizontal();
+        let Some((start, end)) = self.word_anchor else {
+            self.navigate(fonts, Action::Drag { x, y });
+            return;
+        };
+        // ダブルクリックの直後。選んだ語を残したまま、語の外へ伸ばす。
+        let hit = self.editor.with_buffer_mut(|buffer| {
+            buffer.shape_until_scroll(fonts, false);
+            buffer.hit(x as f32, y as f32)
+        });
+        if let Some(hit) = hit {
+            let key = |cursor: Cursor| (cursor.line, cursor.index);
+            let (anchor, caret) = if key(hit) < key(start) {
+                (end, hit)
+            } else if key(hit) > key(end) {
+                (start, hit)
+            } else {
+                (start, end)
+            };
+            self.editor.set_selection(Selection::Normal(anchor));
+            self.editor.set_cursor(caret);
+        }
         self.shape(fonts);
     }
 
@@ -102,18 +223,138 @@ impl Doc {
             self.editor
                 .set_selection(Selection::Normal(self.editor.cursor()));
         }
-        self.action(fonts, Action::Motion(motion));
+        self.navigate(fonts, Action::Motion(motion));
     }
 
     pub fn select_all(&mut self, fonts: &mut FontSystem) {
         self.editor
             .set_selection(Selection::Normal(Cursor::new(0, 0)));
-        self.action(fonts, Action::Motion(Motion::BufferEnd));
+        self.navigate(fonts, Action::Motion(Motion::BufferEnd));
+    }
+
+    /// 文字を打つ（キー、IME の確定）。続けて打った分は 1 回で取り消せる。
+    pub fn type_text(&mut self, fonts: &mut FontSystem, text: &str, now_ms: u64) {
+        self.record(fonts, Kind::Typing, now_ms, |editor, _| {
+            editor.insert_string(text, None);
+        });
+    }
+
+    /// 本文を変えるキー（Enter、BackSpace、Delete、Tab）。
+    pub fn edit_key(&mut self, fonts: &mut FontSystem, action: Action, now_ms: u64) {
+        let kind = match action {
+            Action::Backspace | Action::Delete => Kind::Deleting,
+            Action::Insert(_) => Kind::Typing,
+            _ => Kind::Other,
+        };
+        self.record(fonts, kind, now_ms, |editor, fonts| {
+            editor.action(fonts, action)
+        });
+    }
+
+    pub fn paste(&mut self, fonts: &mut FontSystem, text: &str, now_ms: u64) {
+        self.record(fonts, Kind::Other, now_ms, |editor, _| {
+            editor.insert_string(text, None);
+        });
+    }
+
+    /// 選択範囲の文字列。何も選んでいなければ `None`。
+    pub fn copy(&self) -> Option<String> {
+        self.has_selection()
+            .then(|| self.editor.copy_selection())
+            .flatten()
+    }
+
+    /// 選択範囲を消す（切り取りの後半。文字列は先に `copy` で受け取る）。
+    pub fn delete_selection(&mut self, fonts: &mut FontSystem, now_ms: u64) {
+        if self.has_selection() {
+            self.record(fonts, Kind::Other, now_ms, |editor, _| {
+                editor.delete_selection();
+            });
+        }
+    }
+
+    pub fn undo(&mut self, fonts: &mut FontSystem) -> bool {
+        let editor = &mut self.editor;
+        let done = self.history.undo(|change| apply(editor, change));
+        self.shape(fonts);
+        done
+    }
+
+    pub fn redo(&mut self, fonts: &mut FontSystem) -> bool {
+        let editor = &mut self.editor;
+        let done = self.history.redo(|change| apply(editor, change));
+        self.shape(fonts);
+        done
+    }
+
+    /// 開いた直後（M3 からは保存した状態）と同じ本文か。
+    pub fn is_clean(&self) -> bool {
+        self.history.is_clean()
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.editor
+            .selection_bounds()
+            .is_some_and(|(start, end)| start != end)
+    }
+
+    /// 本文を変える操作を行い、変更を履歴に記録する。
+    fn record(
+        &mut self,
+        fonts: &mut FontSystem,
+        kind: Kind,
+        now_ms: u64,
+        operation: impl FnOnce(&mut Editor<'static>, &mut FontSystem),
+    ) {
+        // 選択範囲を置き換える入力は、直前の入力とまとめない。
+        if self.has_selection() {
+            self.history.break_group();
+        }
+        self.editor.start_change();
+        operation(&mut self.editor, fonts);
+        if let Some(change) = self.editor.finish_change() {
+            self.history.record(to_history(change), kind, now_ms);
+        }
+        self.shape(fonts);
+    }
+
+    /// スクロールの位置を行の番号で表したもの（スクロールバー用）。見えている行だけを見る。
+    pub fn scroll_lines(&self) -> scrollbar::Lines {
+        self.editor.with_buffer(|buffer| {
+            let scroll = buffer.scroll();
+            let height = buffer.size().1.unwrap_or(f32::INFINITY);
+            let (mut first, mut last, mut bottom) = (None, scroll.line, 0.0);
+            for run in buffer.layout_runs() {
+                first.get_or_insert(run.line_i);
+                last = run.line_i;
+                bottom = run.line_top + run.line_height;
+            }
+            let first = first.unwrap_or(scroll.line);
+            let total = buffer.lines.len();
+            scrollbar::Lines {
+                first,
+                visible: last + 1 - first.min(last),
+                total,
+                fits: first == 0 && scroll.vertical <= 0.0 && last + 1 >= total && bottom <= height,
+            }
+        })
+    }
+
+    /// `line` 行目が先頭に見えるようにスクロールする（スクロールバーのつまみを動かしたとき）。
+    pub fn scroll_to_line(&mut self, fonts: &mut FontSystem, line: usize) {
+        self.editor.with_buffer_mut(|buffer| {
+            let mut scroll = buffer.scroll();
+            scroll.line = line.min(buffer.lines.len().saturating_sub(1));
+            scroll.vertical = 0.0;
+            buffer.set_scroll(scroll);
+        });
+        self.shape(fonts);
     }
 
     /// カーソルの位置（編集領域の左上からのピクセル）。見えていなければ `None`。
     pub fn caret(&self) -> Option<(i32, i32)> {
-        self.editor.cursor_position()
+        let (x, y) = self.editor.cursor_position()?;
+        Some((x - self.horizontal(), y))
     }
 
     pub fn line_height(&self) -> f32 {
@@ -135,10 +376,11 @@ impl Doc {
     }
 
     /// 非アクティブになったタブの整形結果を捨てる。本文は残る。
+    /// `reset_shaping` は結果を持ち続けるので、手放す `release_shaping`（vendor/cosmic-text/PATCHED.md）を使う。
     pub fn drop_layout(&mut self) {
         self.editor.with_buffer_mut(|buffer| {
             for line in &mut buffer.lines {
-                line.reset_shaping();
+                line.release_shaping();
             }
         });
     }
@@ -152,6 +394,7 @@ impl Doc {
         colors: &DocColors,
     ) {
         canvas.set_clip(Some(area));
+        let left = area.x - self.horizontal();
         self.editor.draw(
             fonts,
             swash,
@@ -160,7 +403,7 @@ impl Doc {
             colors.selection,
             colors.selected_text,
             |x, y, w, h, color| {
-                canvas.fill(Rect::new(area.x + x, area.y + y, w as i32, h as i32), color);
+                canvas.fill(Rect::new(left + x, area.y + y, w as i32, h as i32), color);
             },
         );
         canvas.set_clip(None);
@@ -179,9 +422,238 @@ pub struct DocColors {
     pub selected_text: Color,
 }
 
+fn wrap_mode(wrap: bool) -> Wrap {
+    if wrap { Wrap::WordOrGlyph } else { Wrap::None }
+}
+
+/// cosmic-text の変更記録を、履歴の形にする（文字列は写さずに移す）。
+fn to_history(change: Change) -> history::Change {
+    let pos = |cursor: Cursor| Pos::new(cursor.line, cursor.index);
+    history::Change {
+        edits: change
+            .items
+            .into_iter()
+            .map(|item| history::Edit {
+                start: pos(item.start),
+                end: pos(item.end),
+                text: item.text,
+                insert: item.insert,
+            })
+            .collect(),
+    }
+}
+
+/// 履歴の変更を本文に当てる。`Editor::apply_change` と同じ手順を、文字列を写さずに行う。
+fn apply(editor: &mut Editor<'static>, change: &history::Change) {
+    editor.set_selection(Selection::None);
+    for edit in &change.edits {
+        let start = Cursor::new(edit.start.line, edit.start.index);
+        if edit.insert {
+            let end = editor.insert_at(start, &edit.text, None);
+            editor.set_cursor(end);
+        } else {
+            editor.set_cursor(start);
+            editor.delete_range(start, Cursor::new(edit.end.line, edit.end.index));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OS のフォントを読み込む（空のフォント一覧では cosmic-text の整形が止まる）。
+    fn fonts() -> FontSystem {
+        FontSystem::new()
+    }
+
+    fn doc(fonts: &mut FontSystem, text: &str) -> Doc {
+        let (lines, _) = read_lines(std::io::Cursor::new(text), &Attrs::new()).unwrap();
+        Doc::new(
+            fonts,
+            lines,
+            Metrics::new(14.0, 20.0),
+            Rect::new(0, 0, 400, 300),
+            true,
+        )
+    }
+
+    /// 本文を、改行コードを含めて 1 つの文字列に戻す。
+    fn text(doc: &Doc) -> String {
+        doc.editor.with_buffer(|buffer| {
+            buffer
+                .lines
+                .iter()
+                .map(|line| format!("{}{}", line.text(), line.ending().as_str()))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn typing_is_undone_at_once_and_redone() {
+        let mut fonts = fonts();
+        let mut doc = doc(&mut fonts, "");
+        for (i, c) in ["あ", "い", "う"].iter().enumerate() {
+            doc.type_text(&mut fonts, c, i as u64);
+        }
+        assert!(!doc.is_clean());
+        assert!(doc.undo(&mut fonts));
+        assert_eq!(text(&doc), "");
+        assert!(doc.is_clean());
+        assert!(!doc.undo(&mut fonts));
+        assert!(doc.redo(&mut fonts));
+        assert_eq!(text(&doc), "あいう");
+    }
+
+    #[test]
+    fn moving_the_caret_splits_the_undo() {
+        let mut fonts = fonts();
+        let mut doc = doc(&mut fonts, "");
+        doc.type_text(&mut fonts, "ab", 0);
+        doc.move_caret(&mut fonts, Motion::Left, false);
+        doc.type_text(&mut fonts, "x", 1);
+        assert_eq!(text(&doc), "axb");
+        doc.undo(&mut fonts);
+        assert_eq!(text(&doc), "ab");
+    }
+
+    #[test]
+    fn cut_and_undo_restore_every_line_ending() {
+        let mut fonts = fonts();
+        let original = "一行目\r\n二行目\n三行目\r四行目";
+        let mut doc = doc(&mut fonts, original);
+        doc.select_all(&mut fonts);
+        let copied = doc.copy().unwrap();
+        // クリップボードへは LF でつないで渡す（cosmic-text の `copy_selection`）。
+        assert_eq!(copied, "一行目\n二行目\n三行目\n四行目");
+        doc.delete_selection(&mut fonts, 0);
+        assert_eq!(text(&doc), "");
+        doc.undo(&mut fonts);
+        assert_eq!(text(&doc), original);
+        assert!(doc.is_clean());
+        doc.redo(&mut fonts);
+        assert_eq!(text(&doc), "");
+    }
+
+    #[test]
+    fn backspaces_and_paste_are_undone_in_steps() {
+        let mut fonts = fonts();
+        let mut doc = doc(&mut fonts, "abc\ndef");
+        doc.move_caret(&mut fonts, Motion::End, false);
+        for i in 0..3 {
+            doc.edit_key(&mut fonts, Action::Backspace, i);
+        }
+        assert_eq!(text(&doc), "\ndef");
+        doc.paste(&mut fonts, "1\n2\n", 10);
+        assert_eq!(text(&doc), "1\n2\n\ndef");
+        doc.undo(&mut fonts);
+        assert_eq!(text(&doc), "\ndef");
+        doc.undo(&mut fonts);
+        assert_eq!(text(&doc), "abc\ndef");
+    }
+
+    #[test]
+    fn double_click_selects_a_japanese_word() {
+        let mut fonts = fonts();
+        let mut doc = doc(&mut fonts, "東京都の天気");
+        // 「京」の上。1 行目の、本文の先頭から少し右。
+        let (x, y) = (20, 10);
+        doc.click(&mut fonts, x, y, 1, false);
+        doc.click(&mut fonts, x, y, 2, false);
+        assert_eq!(doc.copy().as_deref(), Some("東京都"));
+        // 押したまま少し動いても、語は選んだまま。右へ伸ばすと、語の先頭から伸びる。
+        doc.drag(&mut fonts, x + 1, y);
+        assert_eq!(doc.copy().as_deref(), Some("東京都"));
+        doc.drag(&mut fonts, 1000, y);
+        assert_eq!(doc.copy().as_deref(), Some("東京都の天気"));
+        doc.click(&mut fonts, x, y, 3, false);
+        assert_eq!(doc.copy().as_deref(), Some("東京都の天気"));
+        // Shift + クリックで、カーソルの位置から伸ばす。
+        doc.click(&mut fonts, 0, y, 1, false);
+        doc.click(&mut fonts, 1000, y, 1, true);
+        assert_eq!(doc.copy().as_deref(), Some("東京都の天気"));
+    }
+
+    /// このスレッドが確保しているメモリを数える（テストのときだけ）。他のテストのスレッドの分は数えない。
+    mod counting {
+        use std::alloc::{GlobalAlloc, Layout, System};
+        use std::cell::Cell;
+
+        pub struct Counting;
+
+        thread_local! {
+            static LIVE: Cell<isize> = const { Cell::new(0) };
+        }
+
+        fn add(bytes: isize) {
+            let _ = LIVE.try_with(|live| live.set(live.get() + bytes));
+        }
+
+        /// このスレッドが確保して、まだ解放していないバイト数。
+        pub fn live() -> isize {
+            LIVE.with(Cell::get)
+        }
+
+        // SAFETY: 確保と解放は System に任せ、数を足し引きするだけ。
+        unsafe impl GlobalAlloc for Counting {
+            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                add(layout.size() as isize);
+                unsafe { System.alloc(layout) }
+            }
+            unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+                add(-(layout.size() as isize));
+                unsafe { System.dealloc(ptr, layout) }
+            }
+            unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+                add(new_size as isize - layout.size() as isize);
+                unsafe { System.realloc(ptr, layout, new_size) }
+            }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: counting::Counting = counting::Counting;
+
+    /// 最後までスクロールしても、見えなくなった行の整形結果が残らないこと（D4、vendor/cosmic-text/PATCHED.md）。
+    /// 元の 0.19.0 では、一度表示した行の結果がすべて残る（この本文で数十 MB）。
+    #[test]
+    fn scrolling_through_does_not_keep_shaped_lines() {
+        let mut fonts = fonts();
+        let text: String = (0..3_000)
+            .map(|i| format!("{i:05} 見えている行だけを整形する。The quick brown fox jumps over 42 lazy dogs.\n"))
+            .collect();
+        let mut doc = doc(&mut fonts, &text);
+        let before = counting::live();
+        let total = doc.scroll_lines().total;
+        let mut line = 0;
+        while line < total {
+            doc.scroll_to_line(&mut fonts, line);
+            line += 10;
+        }
+        let grown = counting::live() - before;
+        assert!(grown < 1024 * 1024, "{grown} バイト残った");
+
+        // 非アクティブにしたタブも、整形結果を手放す。
+        doc.drop_layout();
+        assert!(counting::live() - before < 512 * 1024);
+    }
+
+    /// 手を入れた cosmic-text（vendor/cosmic-text/PATCHED.md）の確認。
+    /// 元の 0.19.0 では、この大きさの全削除と取り消しに、リリースビルドでも数秒かかる。
+    #[test]
+    fn deleting_and_restoring_many_lines_is_fast() {
+        let mut fonts = fonts();
+        let original: String = (0..50_000).map(|i| format!("{i}行目の文字列\n")).collect();
+        let mut doc = doc(&mut fonts, &original);
+        let started = std::time::Instant::now();
+        doc.select_all(&mut fonts);
+        doc.edit_key(&mut fonts, Action::Backspace, 0);
+        assert_eq!(text(&doc), "");
+        doc.undo(&mut fonts);
+        assert_eq!(text(&doc), original);
+        let elapsed = started.elapsed();
+        assert!(elapsed.as_secs() < 3, "{elapsed:?} かかった");
+    }
 
     /// `read_lines` で作った行が、cosmic-text の `Buffer::set_text` で作った行と同じになること。
     #[test]
