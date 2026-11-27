@@ -1,0 +1,248 @@
+//! テキストファイルの読み込み。
+//!
+//! 本文全体を 1 つのバッファに読み込まず、1 行ずつ呼び出し側へ渡す（docs/ARCHITECTURE.md「メモリ設計のルール」5）。
+//! 今は UTF-8 だけを扱う。文字コードの判定と変換は M3 でここに足す。
+//!
+//! 行の分け方は cosmic-text の `Buffer::set_text` と同じにする。改行は LF、CRLF、CR、LFCR の 4 種類で、
+//! 最後の行は必ず「改行なし」になる（本文が改行で終わるときは、最後に空の行が付く）。
+
+use std::io::{self, BufRead};
+
+/// 行の終わり方。cosmic-text の `LineEnding` と同じ区別。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineEnd {
+    Lf,
+    CrLf,
+    Cr,
+    LfCr,
+    /// 本文の最後の行。
+    None,
+}
+
+/// 読み込みの結果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadSummary {
+    /// 読んだバイト数。
+    pub bytes: u64,
+    /// 渡した行の数。
+    pub lines: usize,
+    /// UTF-8 として不正なバイトを U+FFFD に置き換えたか。
+    pub replaced_invalid: bool,
+}
+
+/// `read_utf8_lines` が渡す行の数を数える。読む前に行の配列をちょうどの大きさで確保するために使う
+/// （少しずつ伸ばすと、作り直しのたびに古い配列が解放済みのままメモリに残る）。
+pub fn count_lines<R: BufRead>(reader: R) -> io::Result<usize> {
+    let mut lines = 0;
+    split_lines(reader, |_, _| lines += 1)?;
+    Ok(lines)
+}
+
+/// UTF-8 のテキストを 1 行ずつ読み、行の文字列（改行を含まない）と終わり方を `on_line` へ渡す。
+/// 不正なバイトは U+FFFD に置き換え、`ReadSummary::replaced_invalid` で知らせる。
+pub fn read_utf8_lines<R: BufRead>(
+    reader: R,
+    mut on_line: impl FnMut(&str, LineEnd),
+) -> io::Result<ReadSummary> {
+    let mut lines = 0;
+    let mut replaced_invalid = false;
+    // 改行のバイト（0x0A、0x0D）は UTF-8 の複数バイト文字の途中に現れないので、行ごとに変換してよい。
+    let bytes = split_lines(reader, |line, end| {
+        let text = String::from_utf8_lossy(line);
+        replaced_invalid |= matches!(text, std::borrow::Cow::Owned(_));
+        on_line(&text, end);
+        lines += 1;
+    })?;
+    Ok(ReadSummary {
+        bytes,
+        lines,
+        replaced_invalid,
+    })
+}
+
+/// 行に分けて `on_line` へ渡し、読んだバイト数を返す。手元に持つのは最も長い 1 行分のバッファだけ。
+fn split_lines<R: BufRead>(
+    mut reader: R,
+    mut on_line: impl FnMut(&[u8], LineEnd),
+) -> io::Result<u64> {
+    let mut buf = Vec::new();
+    let mut bytes = 0u64;
+    // 最後に渡した行が「改行なし」か。そうでなければ、最後に空の行を足す。
+    let mut ended = false;
+
+    loop {
+        buf.clear();
+        // LF の直後か、ファイルの終わりまで読む。CRLF の CR は必ずこの中に入る。
+        let read = reader.read_until(b'\n', &mut buf)?;
+        if read == 0 {
+            break;
+        }
+        bytes += read as u64;
+        let has_lf = buf.last() == Some(&b'\n');
+        let body = if has_lf {
+            &buf[..buf.len() - 1]
+        } else {
+            &buf[..]
+        };
+
+        // 行の途中の CR で分ける。LF の直前の CR は CRLF の一部。
+        let mut start = 0;
+        let mut crlf = false;
+        for (i, _) in body.iter().enumerate().filter(|(_, b)| **b == b'\r') {
+            if has_lf && i + 1 == body.len() {
+                crlf = true;
+                break;
+            }
+            on_line(&body[start..i], LineEnd::Cr);
+            ended = false;
+            start = i + 1;
+        }
+
+        if crlf {
+            on_line(&body[start..body.len() - 1], LineEnd::CrLf);
+            ended = false;
+        } else if has_lf {
+            // LF の直後の CR は LFCR の一部。次のバッファにまたがってもよいように覗いて確かめる。
+            let end = if reader.fill_buf()?.first() == Some(&b'\r') {
+                reader.consume(1);
+                bytes += 1;
+                LineEnd::LfCr
+            } else {
+                LineEnd::Lf
+            };
+            on_line(&body[start..], end);
+            ended = false;
+        } else if start < body.len() {
+            on_line(&body[start..], LineEnd::None);
+            ended = true;
+        }
+    }
+
+    if !ended {
+        on_line(b"", LineEnd::None);
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufReader, Cursor};
+
+    fn read(bytes: &[u8], capacity: usize) -> (Vec<(String, LineEnd)>, ReadSummary) {
+        let mut lines = Vec::new();
+        let reader = BufReader::with_capacity(capacity, Cursor::new(bytes));
+        let summary =
+            read_utf8_lines(reader, |text, end| lines.push((text.to_owned(), end))).unwrap();
+        (lines, summary)
+    }
+
+    /// cosmic-text 0.19 の `LineIter` と、`Buffer::set_text` が最後に空の行を足す規則を、&str の上で写したもの。
+    fn reference(text: &str) -> Vec<(String, LineEnd)> {
+        let mut lines = Vec::new();
+        let mut start = 0;
+        while let Some(i) = text[start..].find(['\r', '\n']) {
+            let end = start + i;
+            let after = &text[end..];
+            let (ending, len) = if after.starts_with("\r\n") {
+                (LineEnd::CrLf, 2)
+            } else if after.starts_with("\n\r") {
+                (LineEnd::LfCr, 2)
+            } else if after.starts_with('\n') {
+                (LineEnd::Lf, 1)
+            } else {
+                (LineEnd::Cr, 1)
+            };
+            lines.push((text[start..end].to_owned(), ending));
+            start = end + len;
+        }
+        if start < text.len() {
+            lines.push((text[start..].to_owned(), LineEnd::None));
+        }
+        if lines.last().map(|(_, end)| *end) != Some(LineEnd::None) {
+            lines.push((String::new(), LineEnd::None));
+        }
+        lines
+    }
+
+    #[test]
+    fn splits_like_cosmic_text() {
+        let (lines, summary) = read(b"LF\nCRLF\r\nCR\rLFCR\n\rNONE", 8192);
+        let expected = [
+            ("LF", LineEnd::Lf),
+            ("CRLF", LineEnd::CrLf),
+            ("CR", LineEnd::Cr),
+            ("LFCR", LineEnd::LfCr),
+            ("NONE", LineEnd::None),
+        ];
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(text, end)| (text.to_string(), *end))
+            .collect();
+        assert_eq!(lines, expected);
+        assert_eq!(summary.bytes, 22);
+        assert_eq!(summary.lines, 5);
+        assert!(!summary.replaced_invalid);
+    }
+
+    /// 入力と、期待する行の並び。
+    type Case = (&'static [u8], &'static [(&'static str, LineEnd)]);
+
+    #[test]
+    fn last_line_has_no_ending() {
+        let cases: [Case; 5] = [
+            (b"", &[("", LineEnd::None)]),
+            (b"abc", &[("abc", LineEnd::None)]),
+            (b"abc\n", &[("abc", LineEnd::Lf), ("", LineEnd::None)]),
+            (b"a\r", &[("a", LineEnd::Cr), ("", LineEnd::None)]),
+            (b"\r\n", &[("", LineEnd::CrLf), ("", LineEnd::None)]),
+        ];
+        for (input, expected) in cases {
+            let (lines, _) = read(input, 8192);
+            let expected: Vec<_> = expected.iter().map(|(t, e)| (t.to_string(), *e)).collect();
+            assert_eq!(lines, expected, "{input:?}");
+        }
+    }
+
+    /// 改行と文字のあらゆる並び（長さ 7 まで）で、cosmic-text と同じ行になること。
+    /// バッファの大きさを 1 バイトにして、CR や LF がバッファの境目にまたがる場合も通す。
+    #[test]
+    fn matches_cosmic_text_for_every_short_input() {
+        let alphabet = ["a", "\r", "\n", "語"];
+        let mut inputs = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..7 {
+            frontier = frontier
+                .iter()
+                .flat_map(|prefix| alphabet.iter().map(move |c| format!("{prefix}{c}")))
+                .collect();
+            inputs.extend(frontier.iter().cloned());
+        }
+        for input in &inputs {
+            let expected = reference(input);
+            for capacity in [1, 2, 3, 8192] {
+                let (lines, summary) = read(input.as_bytes(), capacity);
+                assert_eq!(lines, expected, "{input:?} capacity={capacity}");
+                assert_eq!(summary.bytes, input.len() as u64, "{input:?}");
+                assert_eq!(summary.lines, expected.len(), "{input:?}");
+                let counted = count_lines(BufReader::with_capacity(capacity, input.as_bytes()));
+                assert_eq!(counted.unwrap(), expected.len(), "{input:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn replaces_invalid_utf8_and_reports_it() {
+        let (lines, summary) = read(b"ok\n\xff\xfe\xe3\x81\n\xe6\x97\xa5", 8192);
+        let texts: Vec<_> = lines.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts, ["ok", "\u{fffd}\u{fffd}\u{fffd}", "日"]);
+        assert!(summary.replaced_invalid);
+    }
+
+    #[test]
+    fn keeps_a_utf8_bom() {
+        // BOM の扱い（取り除いて記録する）は M3 で文字コードの判定と一緒に決める。今は文字として残す。
+        let (lines, _) = read(b"\xef\xbb\xbfabc", 8192);
+        assert_eq!(lines, [("\u{feff}abc".to_string(), LineEnd::None)]);
+    }
+}

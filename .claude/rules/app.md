@@ -1,0 +1,51 @@
+---
+paths:
+  - "crates/app/**"
+---
+
+# 描画と入力のコードを触るときの規則
+
+依存の版は winit 0.30、softbuffer 0.4、cosmic-text 0.19。API は版ごとに変わるので、記憶で書かない。
+softbuffer は `vendor/softbuffer/`（macOS 実装に手を入れた 0.4.8）を使う。変えるときは `vendor/softbuffer/PATCHED.md` も直す。
+使う前に `~/.cargo/registry/src/*/<クレート名>-<版>/` のソースか docs.rs の該当版で確かめる。
+
+## 整形は見えている行だけ
+
+守らないと、メモリが本文の数百倍になる（docs/DECISIONS.md の実測値）。
+
+- `Buffer::set_size` で高さを決めてから行を渡す（`Doc::new`）。順序を逆にしない。
+- 本文は `doc::read_lines` で 1 行ずつ作る。`Buffer::set_text` に全文を渡さない（全文の文字列と、伸ばすたびに作り直す行の配列がメモリに残る。D16）。
+- 編集やスクロールの後は `shape_as_needed(fonts, true)` を呼ぶ。`Doc` のメソッドはすべてこれを通している。
+- `buffer.lines` を全部回して `shape` や `layout` を呼ばない。全文の幅や高さが必要になる設計を選ばない。
+- スクロールバーの位置は行番号から求める（全行の高さを合計しない）。
+
+## 描画
+
+- `request_redraw` は状態が変わったときだけ呼ぶ。`ControlFlow::Poll` を使わない。定期的に描き直すタイマーを作らない。
+- カーソルを点滅させない。アニメーションを入れない。
+- 寸法は論理ピクセルの定数で書き、`Layout::px` で倍率を掛ける。物理ピクセルの直値を書かない。
+- 色と共通の寸法は `theme.rs` の名前を使う。直値を書かない。新しい色や、文字と面の新しい組み合わせを使うときは、
+  docs/DESIGN.md に沿って値を `theme/aizome.rs` に足し、`theme.rs` のコントラストのテストにも足す。
+  `theme/aizome.rs` と docs/DESIGN.md は MIT の対象外（`LICENSE-AIZOME`）。ほかのファイルに値を書き写さない。
+- ピクセルバッファを追加で確保しない。描く先は softbuffer のバッファ 1 枚だけ。
+- ダイアログとメニューを自前で描かない。`rfd` と `muda` に任せる。
+
+## 入力
+
+- 文字の挿入は `App::insert_text` を通す。未保存の印、再描画、自動保存の起点をここに集める。
+- ショートカットの修飾キーは、macOS では Cmd、それ以外では Ctrl（`on_key` の `command`）。
+- IME まわり（`Ime::Preedit` / `Ime::Commit` / `set_ime_cursor_area`）を変えたら、
+  docs/PLAN.md の IME 確認項目をユーザーに依頼する。自動では確かめられない。
+
+## OS ごとの分岐
+
+- `cfg!(target_os = ...)` / `#[cfg(...)]` は避けられない箇所だけにする。足したら理由をコメントに書く。
+- Windows に影響する変更は開発機で確かめられない。報告に「Windows で手動確認してほしい項目」を必ず書く。
+
+## 変更したら
+
+- `cargo build -p memo-app --all-features` が警告なしで通ること。
+- 起動して目で確かめる。Linux なら仮想ディスプレイ（`xvfb-run`）で起動し、`import -window root shot.png` で撮れる。
+  クリックやキー入力は `scripts/xvfb-input.py` で送れる（使い方はファイルの先頭）。
+  ダークテーマは環境変数 `MEMO_THEME=dark` で確かめられる。
+- 描画や編集の経路を変えたら、計測モード（docs/ARCHITECTURE.md「計測」）の前後の値を報告する。

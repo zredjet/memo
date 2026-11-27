@@ -1,0 +1,22 @@
+Aizome design system
+Copyright (c) 2026 zredjet. All rights reserved.
+
+このリポジトリのうち、次のものは MIT ライセンス（LICENSE）の対象外です。
+
+- デザインシステム「Aizome」そのもの（名前、色のパレットとその名前、寸法、書体の並び、原則、言葉づかいの指針）
+- docs/DESIGN.md
+- crates/app/src/theme/aizome.rs
+
+これらの権利は著作権者が保持します。著作権者の書面による許可なく、複製、改変、配布、その他の利用をすることはできません。
+このリポジトリのほかの部分を MIT ライセンスに従って使う場合は、上のファイルを自分の値に置き換えてください。
+
+The following parts of this repository are NOT covered by the MIT License (LICENSE):
+
+- The Aizome design system itself (its name, color palette and color names, sizes,
+  typeface order, principles and writing guidelines)
+- docs/DESIGN.md
+- crates/app/src/theme/aizome.rs
+
+All rights are reserved by the copyright holder. You may not copy, modify, distribute or otherwise
+use them without the copyright holder's written permission. To use the rest of this repository under
+the MIT License, replace the files above with your own values.

@@ -1,0 +1,46 @@
+# memo（仮称）
+
+Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。開発中。
+
+- タブ、未保存でも失われない自動保存、次回起動時のタブ復元（Windows 11 のメモ帳と同じ考え方）
+- Rust。ツールキットを使わず、winit + softbuffer + cosmic-text で自前描画
+- 空の状態で 13MB、10MB のファイルを開いて 57MB（Linux での実測）。
+  macOS（Retina、900×600）では空で 42MB、10MB のファイルを開いて 83MB。内訳は `docs/M0-RESULTS.md`。Windows は未計測
+
+## 現在の状態
+
+ウィンドウ、タブバー、編集領域だけが動く検証用のスケルトン。保存や復元はまだない。
+詳細は `docs/PLAN.md`。
+
+## 動かす
+
+```sh
+cargo run -p memo-app -- 好きなテキストファイル.txt
+```
+
+## Claude Code で続きを作る
+
+このディレクトリで Claude Code を起動する。`CLAUDE.md` と `.claude/rules/` が自動で読み込まれる。
+最初の依頼の例:
+
+> docs/PLAN.md の M0 を進めてください。まずこの macOS でビルドとテストを通し、
+> メモリと入力遅延を計測して docs/M0-RESULTS.md に記録してください。
+> IME の確認は手順を示してくれれば私が操作します。
+
+## ドキュメント
+
+| ファイル | 内容 |
+|---|---|
+| `CLAUDE.md` | Claude Code への指示（優先順位、禁止事項、コマンド） |
+| `docs/SPEC.md` | 仕様、対象外、性能の目標 |
+| `docs/ARCHITECTURE.md` | 構成、メモリ設計のルール、セッションファイル |
+| `docs/DECISIONS.md` | 設計判断と実測、未決事項 |
+| `docs/DESIGN.md` | 見た目（デザインシステム「Aizome」から取り入れたもの。MIT の対象外） |
+| `docs/PLAN.md` | マイルストーンと完了条件、実機での確認項目 |
+
+## ライセンス
+
+- コードとドキュメント: MIT（`LICENSE`）。
+- 例外 1: デザインシステム「Aizome」（`docs/DESIGN.md`、`crates/app/src/theme/aizome.rs`、名前と値）は MIT の対象外で、
+  権利は著作権者だけが持つ（`LICENSE-AIZOME`）。ほかの部分を MIT で使う場合は、この 2 つを自分の値に置き換える。
+- 例外 2: `vendor/softbuffer/` は元のライセンス（MIT OR Apache-2.0、同じディレクトリの `LICENSE-MIT` と `LICENSE-APACHE`）。

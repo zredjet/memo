@@ -1,0 +1,88 @@
+# memo（仮称）
+
+Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。Rust 製。
+ツールキットを使わず、winit + softbuffer + cosmic-text でウィンドウの中身をすべて自前で描く。
+
+## 優先順位
+
+判断に迷ったら上を優先する。機能を足すより、予算を守る。
+
+1. データを失わない
+2. 省メモリ
+3. 軽快さ（起動、入力遅延、アイドル時 CPU 0%）
+4. 機能
+
+## 最初に読むもの
+
+- `docs/PLAN.md`: 今どこまでできていて、次に何をするか。**作業はここのマイルストーン順に進める。**
+- `docs/SPEC.md`: 何を作るか、何を作らないか、性能の目標。
+- `docs/ARCHITECTURE.md`: 構成、メモリ設計のルール、セッションファイル、自動保存。
+- `docs/DECISIONS.md`: なぜこの構成か（実測値つき）と、ユーザーの判断が必要な未決事項（Q1〜）。
+- `docs/DESIGN.md`: 見た目。デザインシステム「Aizome」から取り入れた色・寸法・言葉づかい。
+
+## 変えてはいけないこと
+
+- GPU を使う描画、Web 技術、GUI ツールキット（Slint / iced / egui など）、非同期ランタイム（tokio など）を入れない。
+  理由と実測は `docs/DECISIONS.md` D2・D6。
+- **整形するのは見えている行だけ。** 本文全体を整形する処理を書かない（`docs/ARCHITECTURE.md`「メモリ設計のルール」2）。
+- 依存クレートを足す前にユーザーへ確認する。`docs/DECISIONS.md` D10 の表にあるものは確認不要。
+- `memo-core` を winit / softbuffer / cosmic-text に依存させない。
+- セッションとバックアップの書き込みは `memo_core::atomic::write_atomic` を通す。
+- 自動保存で元のファイルを上書きしない。ユーザーのファイルやバックアップを黙って消さない。
+- `docs/SPEC.md`「対象外」の機能を足さない。
+- 色や寸法の直値を画面のコードに書かない。`crates/app/src/theme.rs` の名前を使う。画像・フォント・アニメーションを足さない。
+- デザインシステム「Aizome」は MIT の対象外（`LICENSE-AIZOME`）。その値は `crates/app/src/theme/aizome.rs` だけに置き、
+  説明は `docs/DESIGN.md` だけに書く。ほかのファイル（コード、ドキュメント、コミットメッセージ）に値や文章を書き写さない。
+- `docs/DECISIONS.md` の未決事項（Q）に当たったら、実装する前にユーザーへ確認する。
+
+## コマンド
+
+```sh
+cargo build -p memo-app                 # デバッグビルド
+cargo run -p memo-app -- <ファイル...>   # 起動（引数のファイルをタブで開く）
+cargo build --release -p memo-app       # リリースビルド（計測はこちらで行う）
+cargo test --workspace
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+scripts/measure-mem.sh [ファイル...]     # 常駐メモリ（macOS / Linux。Windows は measure-mem.ps1）
+MEMO_BENCH_KEYS=20 cargo run --release -p memo-app --features bench -- <ファイル>   # 入力遅延
+```
+
+## 構成
+
+```
+crates/core/   memo-core。画面に依存しないロジック。単体テストで守る。
+crates/app/    memo-app。ウィンドウ、描画、入力。実行ファイル名は memo。
+docs/          仕様、設計、判断の記録、計画
+scripts/       計測用のスクリプト
+vendor/        手を入れた依存クレート（softbuffer）。変更点と外し方は各ディレクトリの PATCHED.md。fmt / clippy / test の対象外
+```
+
+新しいロジック（保存、文字コード、検索、状態機械）は `memo-core` に書き、テストを付ける。
+`memo-app` には、ウィンドウ・描画・入力に触れるコードだけを置く。
+
+## 作業の進め方
+
+- 1 つのマイルストーンの中でも、小さく作って動かして確かめる。まとめて書いてから直さない。
+- 設計上の判断をしたら `docs/DECISIONS.md` に追記する。計画が変わったら `docs/PLAN.md` を直す。
+- 使うクレートの API は版ごとに変わる。記憶で書かず、`~/.cargo/registry/src/` のソースか docs.rs の該当版で確かめる。
+- コメントとドキュメントは日本語、識別子は英語。
+
+## 自分で確かめられないこと
+
+次は人が操作しないと確かめられない。必要になったら、手順を示してユーザーに依頼し、結果を聞く。
+
+- 日本語 IME の挙動（`docs/PLAN.md` M0 の確認項目）
+- Windows での動作すべて（開発機は macOS。CI の成果物をユーザーが実機で確かめる）
+- 入力やスクロールの手触り
+
+確かめていないことを「確認済み」と書かない。報告には、確かめたことと確かめていないことを分けて書く。
+
+## 完了の定義
+
+- fmt、clippy（警告はエラー扱い）、テストが通る。
+- 画面に関わる変更は、起動して確かめた（できなければその旨を書く）。
+- メモリか入力遅延に影響しうる変更は、前後の計測値を報告に書いた。
+- Windows に影響する変更は、手動確認の項目を報告に書いた。
+- `docs/PLAN.md` のチェックを更新した。

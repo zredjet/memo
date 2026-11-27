@@ -1,0 +1,29 @@
+# リリースビルドを起動し、数秒後のメモリを表示して終了させる（Windows）。
+#
+#   scripts\measure-mem.ps1                空の無題タブ 1 枚
+#   scripts\measure-mem.ps1 a.txt b.txt    ファイルを開いた状態
+#
+# Private がタスク マネージャーの「メモリ」列に近い値。
+param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Files)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$bin = if ($env:MEMO_BIN) { $env:MEMO_BIN } else { Join-Path $root "target\release\memo.exe" }
+$wait = if ($env:MEMO_WAIT) { [int]$env:MEMO_WAIT } else { 5 }
+
+if (-not (Test-Path $bin)) {
+    Write-Error "実行ファイルがありません: $bin（先に cargo build --release）"
+}
+
+$proc = if ($Files) { Start-Process -FilePath $bin -ArgumentList $Files -PassThru } else { Start-Process -FilePath $bin -PassThru }
+try {
+    Start-Sleep -Seconds $wait
+    $proc.Refresh()
+    if ($proc.HasExited) { Write-Error "起動に失敗したか、計測前に終了しました" }
+    $private = [math]::Round($proc.PrivateMemorySize64 / 1MB, 1)
+    $working = [math]::Round($proc.WorkingSet64 / 1MB, 1)
+    Write-Output "files=$($Files.Count)  private_mb=$private  working_set_mb=$working"
+}
+finally {
+    if (-not $proc.HasExited) { $proc.Kill() }
+}
