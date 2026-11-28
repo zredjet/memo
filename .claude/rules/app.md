@@ -34,7 +34,10 @@ softbuffer は `vendor/softbuffer/`（macOS 実装に手を入れた 0.4.8）、
 
 ## 入力
 
-- 文字の挿入は `App::insert_text` を通す。未保存の印、再描画、自動保存の起点をここに集める。
+- 文字の挿入は `App::insert_text` を通す。本文を変える操作は `App::with_doc` の中で行う。
+  `with_doc` が本文の版（`Doc::revision`）の変化を見て、未保存の印と自動保存（`App::text_changed`）を合わせる。
+- バックアップと session.json は `crates/app/src/saving.rs` と `store.rs` を通して書く。I/O ワーカーへ頼んだ順に確定する。
+  本文をメモリから手放す前は、必ず書き終えてから（`App::release_doc`）。
 - 本文を変える操作は `Doc` のメソッド（`type_text`、`edit_key`、`paste`、`delete_selection`）を通す。履歴に記録される。
   `Editor` を直接触って本文を変えない（アンドゥで戻せなくなる）。本文を変えない操作は `navigate` / `click` / `drag`。
 - メニューとショートカットは `Command` に足す（`command.rs`）。キーの割り当ては `command::for_key`、メニューの項目は `menu.rs`。

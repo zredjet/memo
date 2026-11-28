@@ -4,13 +4,20 @@
 #   scripts/measure-mem.sh                 空の無題タブ 1 枚
 #   scripts/measure-mem.sh a.txt b.txt     ファイルを開いた状態
 #
-# 環境変数: MEMO_BIN（実行ファイル）、MEMO_WAIT（起動後に待つ秒数、既定 5）
+# 環境変数: MEMO_BIN（実行ファイル）、MEMO_WAIT（起動後に待つ秒数、既定 5）、
+#           MEMO_SESSION_DIR（セッションの保存先。既定は使い捨てのディレクトリで、終わったら消す。
+#           普段のセッションを読み書きしないため。前回のタブを戻した状態を測るときは、同じディレクトリを指定して 2 回起動する）
 # Linux の値は参考。目標値との比較は macOS のフットプリントと Windows のプライベート ワーキング セットで行う。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-bin="${MEMO_BIN:-target/release/memo}"
+bin="${MEMO_BIN:-target/release/shitagaki}"
 wait_seconds="${MEMO_WAIT:-5}"
+session_dir=""
+if [[ -z "${MEMO_SESSION_DIR:-}" ]]; then
+    session_dir="$(mktemp -d)"
+    export MEMO_SESSION_DIR="$session_dir"
+fi
 
 if [[ ! -x "$bin" ]]; then
     echo "実行ファイルがありません: $bin（先に cargo build --release）" >&2
@@ -19,7 +26,12 @@ fi
 
 "$bin" "$@" &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true' EXIT
+cleanup() {
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    if [[ -n "$session_dir" ]]; then rm -rf "$session_dir"; fi
+}
+trap cleanup EXIT
 sleep "$wait_seconds"
 
 if ! kill -0 "$pid" 2>/dev/null; then

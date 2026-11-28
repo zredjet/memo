@@ -2,7 +2,11 @@
 //!
 //! `session.json` はタブの一覧とメタ情報だけを持つ。本文は持たない。
 //! 未保存の本文は `backup/<id>.txt` に UTF-8 で置く。
+//!
+//! 起動時にどのタブをどこから戻すかは `SessionDir::restore` が決める。書き込みの途中で落ちても、
+//! 次の起動で本文を失わないことを、ここの単体テストで確かめる（docs/ARCHITECTURE.md「書き込みの順序」）。
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,6 +26,9 @@ pub struct Session {
     pub tabs: Vec<TabRecord>,
     #[serde(default)]
     pub window: Option<WindowRecord>,
+    /// 折り返しと拡大率（すべてのタブで共通。D25）。
+    #[serde(default)]
+    pub view: Option<ViewRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -89,6 +96,47 @@ pub struct WindowRecord {
     pub maximized: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewRecord {
+    pub wrap: bool,
+    /// 本文の拡大率（百分率）。
+    pub zoom: u16,
+}
+
+impl TabRecord {
+    /// 本文の読み元を持たない無題のタブ。表示名は空（アプリが「無題 N」を付ける）。
+    pub fn untitled(id: String) -> Self {
+        Self {
+            id,
+            path: None,
+            title: String::new(),
+            dirty: false,
+            encoding: Encoding::default(),
+            eol: Eol::default(),
+            scroll_line: 0,
+            scroll_offset: 0.0,
+            cursor_line: 0,
+            cursor_index: 0,
+            file_stamp: None,
+        }
+    }
+}
+
+/// タブの ID を作る。乱数を使わず、時刻（1970 年からのミリ秒）と、このプロセスの中の通し番号から作る。
+/// 名前の順が作った順になる。
+pub fn new_tab_id(epoch_ms: u64, seq: u32) -> String {
+    format!("{epoch_ms:012x}-{seq:04x}")
+}
+
+/// バックアップのファイル名に使ってよい ID か。session.json から読んだ ID がディレクトリの外を指さないように確かめる。
+pub fn is_valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 impl Session {
     pub fn empty() -> Self {
         Self {
@@ -96,7 +144,13 @@ impl Session {
             active: 0,
             tabs: Vec::new(),
             window: None,
+            view: None,
         }
+    }
+
+    /// session.json の中身。
+    pub fn encode(&self) -> io::Result<Vec<u8>> {
+        serde_json::to_vec(self).map_err(io::Error::other)
     }
 
     /// `active` が範囲外なら最後のタブへ寄せる。読み込み直後に呼ぶ。
@@ -107,6 +161,36 @@ impl Session {
             self.active = self.tabs.len() - 1;
         }
     }
+}
+
+/// 起動時に戻すタブの、本文の読み元。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// 空の本文。
+    Empty,
+    /// 元のファイル（`TabRecord::path`）。
+    File(PathBuf),
+    /// `backup/<id>.txt`。
+    Backup,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RestoredTab {
+    /// `dirty` は読み元に合わせてある（バックアップから読むなら `true`）。`id` が空なら、アプリが新しく付ける。
+    pub record: TabRecord,
+    pub source: Source,
+    /// 未保存の印があるのにバックアップが無かった。本文は元のファイルか空になる。
+    pub backup_missing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Restored {
+    pub active: usize,
+    pub tabs: Vec<RestoredTab>,
+    pub window: Option<WindowRecord>,
+    pub view: Option<ViewRecord>,
+    /// session.json が無いか読めなかった。タブはバックアップだけから作った（初めての起動もここに入る）。
+    pub from_backups_only: bool,
 }
 
 /// セッションを保存するディレクトリ内のファイル配置。
@@ -120,12 +204,112 @@ impl SessionDir {
         Self { root: root.into() }
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn session_file(&self) -> PathBuf {
         self.root.join("session.json")
     }
 
+    pub fn backup_dir(&self) -> PathBuf {
+        self.root.join("backup")
+    }
+
     pub fn backup_file(&self, tab_id: &str) -> PathBuf {
-        self.root.join("backup").join(format!("{tab_id}.txt"))
+        self.backup_dir().join(format!("{tab_id}.txt"))
+    }
+
+    /// `backup/` にあるバックアップの ID（名前の順）。書きかけの一時ファイルは含めない。
+    pub fn list_backups(&self) -> io::Result<Vec<String>> {
+        let entries = match fs::read_dir(self.backup_dir()) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let mut ids = Vec::new();
+        for entry in entries {
+            let name = entry?.file_name();
+            if let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".txt"))
+                && is_valid_id(id)
+            {
+                ids.push(id.to_owned());
+            }
+        }
+        ids.sort();
+        Ok(ids)
+    }
+
+    /// 起動時に戻すタブを決める。
+    ///
+    /// - バックアップがあるタブは、session.json の印によらずバックアップから読む。バックアップを書いた直後、
+    ///   session.json に未保存の印を書く前に落ちた場合も、編集が残る。
+    /// - どのタブからも指されていないバックアップは、無題のタブとして戻す。消さない
+    ///   （新しいタブのバックアップを書いた直後、session.json に載せる前に落ちた場合に当たる）。
+    /// - 未保存の印があるのにバックアップが無いタブは、元のファイルか空の本文にして、`backup_missing` で知らせる。
+    /// - session.json が無い・壊れている・読めないときは、バックアップをすべて無題のタブとして戻す。
+    pub fn restore(&self) -> Restored {
+        let backups = match self.list_backups() {
+            Ok(ids) => ids,
+            Err(error) => {
+                eprintln!("{}: {error}", self.backup_dir().display());
+                Vec::new()
+            }
+        };
+        let session = match self.load() {
+            Ok(session) => session,
+            Err(error) => {
+                eprintln!("{}: {error}", self.session_file().display());
+                None
+            }
+        };
+        let from_backups_only = session.is_none();
+        let session = session.unwrap_or_else(Session::empty);
+
+        let has_backup: HashSet<&str> = backups.iter().map(String::as_str).collect();
+        let mut seen = HashSet::new();
+        let mut tabs = Vec::with_capacity(session.tabs.len());
+        for mut record in session.tabs {
+            if !is_valid_id(&record.id) || !seen.insert(record.id.clone()) {
+                record.id = String::new();
+            }
+            let (source, backup_missing) = if has_backup.contains(record.id.as_str()) {
+                record.dirty = true;
+                (Source::Backup, false)
+            } else {
+                let missing = record.dirty;
+                record.dirty = false;
+                let source = record.path.clone().map_or(Source::Empty, Source::File);
+                (source, missing)
+            };
+            tabs.push(RestoredTab {
+                record,
+                source,
+                backup_missing,
+            });
+        }
+        for id in backups.iter().filter(|id| !seen.contains(id.as_str())) {
+            let mut record = TabRecord::untitled(id.clone());
+            record.dirty = true;
+            tabs.push(RestoredTab {
+                record,
+                source: Source::Backup,
+                backup_missing: false,
+            });
+        }
+
+        let active = if from_backups_only {
+            tabs.len().saturating_sub(1)
+        } else {
+            session.active.min(tabs.len().saturating_sub(1))
+        };
+        Restored {
+            active,
+            tabs,
+            window: session.window,
+            view: session.view,
+            from_backups_only,
+        }
     }
 
     /// `session.json` が無ければ `Ok(None)`。壊れていれば退避して `Ok(None)`。
@@ -151,8 +335,7 @@ impl SessionDir {
 
     pub fn save(&self, session: &Session) -> io::Result<()> {
         fs::create_dir_all(&self.root)?;
-        let bytes = serde_json::to_vec(session).map_err(io::Error::other)?;
-        write_atomic(&self.session_file(), &bytes)
+        write_atomic(&self.session_file(), &session.encode()?)
     }
 
     pub fn write_backup(&self, tab_id: &str, text: &str) -> io::Result<()> {
@@ -176,10 +359,22 @@ impl SessionDir {
     }
 }
 
+/// 読めなかったファイルを `<名前>.bad`（すでにあれば `.bad-2`、`.bad-3`…）へ移す。前に退避したものを上書きしない。
 fn quarantine(path: &Path) -> io::Result<()> {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".bad");
-    fs::rename(path, path.with_file_name(name))
+    let base = path.file_name().unwrap_or_default().to_os_string();
+    for n in 1u32.. {
+        let mut name = base.clone();
+        name.push(if n == 1 {
+            ".bad".to_owned()
+        } else {
+            format!(".bad-{n}")
+        });
+        let to = path.with_file_name(name);
+        if !to.exists() {
+            return fs::rename(path, to);
+        }
+    }
+    unreachable!()
 }
 
 #[cfg(test)]
@@ -235,6 +430,10 @@ mod tests {
                 height: 600,
                 maximized: false,
             }),
+            view: Some(ViewRecord {
+                wrap: false,
+                zoom: 125,
+            }),
         }
     }
 
@@ -260,6 +459,7 @@ mod tests {
             r#""scroll_line":120"#,
             r#""cursor_index":42"#,
             r#""file_stamp":{"mtime_ms":1700000000000,"len":1234}"#,
+            r#""view":{"wrap":false,"zoom":125}"#,
         ] {
             assert!(json.contains(expected), "{expected} が無い: {json}");
         }
@@ -300,6 +500,306 @@ mod tests {
         dir.remove_backup("t2").unwrap();
         dir.remove_backup("t2").unwrap();
         assert!(dir.read_backup("t2").is_err());
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn a_session_without_view_still_loads() {
+        // view は M2 で足した。足す前の形（無い）も読める。
+        let dir = SessionDir::new(temp_root("noview"));
+        fs::create_dir_all(&dir.root).unwrap();
+        fs::write(
+            dir.session_file(),
+            br#"{"version":1,"active":0,"tabs":[{"id":"t1","path":null,"dirty":false}]}"#,
+        )
+        .unwrap();
+        let session = dir.load().unwrap().unwrap();
+        assert_eq!(session.view, None);
+        assert_eq!(session.tabs[0].title, "");
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn quarantine_keeps_earlier_bad_files() {
+        let dir = SessionDir::new(temp_root("quarantine"));
+        fs::create_dir_all(&dir.root).unwrap();
+        for content in [&b"bad 1"[..], b"bad 2", b"bad 3"] {
+            fs::write(dir.session_file(), content).unwrap();
+            assert_eq!(dir.load().unwrap(), None);
+        }
+        assert_eq!(
+            fs::read(dir.root.join("session.json.bad")).unwrap(),
+            b"bad 1"
+        );
+        assert_eq!(
+            fs::read(dir.root.join("session.json.bad-2")).unwrap(),
+            b"bad 2"
+        );
+        assert_eq!(
+            fs::read(dir.root.join("session.json.bad-3")).unwrap(),
+            b"bad 3"
+        );
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn ids_are_ordered_and_safe() {
+        let a = new_tab_id(1_700_000_000_000, 0);
+        let b = new_tab_id(1_700_000_000_000, 1);
+        let c = new_tab_id(1_700_000_000_001, 0);
+        assert!(a < b && b < c, "{a} {b} {c}");
+        for id in [&a, &b, &c] {
+            assert!(is_valid_id(id), "{id}");
+        }
+        for bad in ["", "../x", "a/b", "a\\b", "a.txt", "名前", &"x".repeat(65)] {
+            assert!(!is_valid_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn list_backups_skips_temp_files_and_bad_names() {
+        let dir = SessionDir::new(temp_root("list"));
+        dir.write_backup("b", "2").unwrap();
+        dir.write_backup("a", "1").unwrap();
+        let backup = dir.backup_dir();
+        fs::write(backup.join("c.txt.123-0.tmp"), "書きかけ").unwrap();
+        fs::write(backup.join("note.md"), "x").unwrap();
+        fs::write(backup.join("a b.txt"), "x").unwrap();
+        assert_eq!(dir.list_backups().unwrap(), ["a", "b"]);
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    // ここから下は、書き込みの順序（docs/ARCHITECTURE.md「書き込みの順序」）の各段階で落ちたときに、
+    // 次の起動で本文が失われないことを確かめる。
+
+    fn file_tab(id: &str, path: &str, dirty: bool) -> TabRecord {
+        let mut record = TabRecord::untitled(id.into());
+        record.path = Some(PathBuf::from(path));
+        record.dirty = dirty;
+        record
+    }
+
+    fn untitled(id: &str, dirty: bool) -> TabRecord {
+        let mut record = TabRecord::untitled(id.into());
+        record.title = format!("無題 {id}");
+        record.dirty = dirty;
+        record
+    }
+
+    fn session_of(tabs: Vec<TabRecord>, active: usize) -> Session {
+        Session {
+            active,
+            tabs,
+            ..Session::empty()
+        }
+    }
+
+    fn summary(restored: &Restored) -> Vec<(String, Source, bool, bool)> {
+        restored
+            .tabs
+            .iter()
+            .map(|tab| {
+                (
+                    tab.record.id.clone(),
+                    tab.source.clone(),
+                    tab.record.dirty,
+                    tab.backup_missing,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn first_launch_has_no_tabs() {
+        let dir = SessionDir::new(temp_root("first"));
+        let restored = dir.restore();
+        assert!(restored.from_backups_only);
+        assert!(restored.tabs.is_empty());
+        assert_eq!(restored.active, 0);
+    }
+
+    #[test]
+    fn normal_restore_reads_dirty_tabs_from_backups() {
+        let dir = SessionDir::new(temp_root("normal"));
+        dir.write_backup("t2", "未保存").unwrap();
+        let session = session_of(
+            vec![file_tab("t1", "/x/a.txt", false), untitled("t2", true)],
+            1,
+        );
+        dir.save(&session).unwrap();
+        let restored = dir.restore();
+        assert!(!restored.from_backups_only);
+        assert_eq!(restored.active, 1);
+        assert_eq!(
+            summary(&restored),
+            [
+                ("t1".into(), Source::File("/x/a.txt".into()), false, false),
+                ("t2".into(), Source::Backup, true, false),
+            ]
+        );
+        assert_eq!(restored.tabs[1].record.title, "無題 t2");
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn crash_after_backup_before_session_keeps_the_edit() {
+        // タブが未保存になった: バックアップを書いた → （ここで落ちる）→ session.json に印を書く。
+        let dir = SessionDir::new(temp_root("crash-dirty"));
+        dir.save(&session_of(vec![file_tab("t1", "/x/a.txt", false)], 0))
+            .unwrap();
+        dir.write_backup("t1", "編集した本文").unwrap();
+        let restored = dir.restore();
+        assert_eq!(
+            summary(&restored),
+            [("t1".into(), Source::Backup, true, false)]
+        );
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn crash_after_backup_of_a_new_tab_keeps_the_tab() {
+        // 新しいタブ: バックアップを書いた → （ここで落ちる）→ session.json にタブを載せる。
+        let dir = SessionDir::new(temp_root("crash-new"));
+        dir.save(&session_of(vec![untitled("t1", false)], 0))
+            .unwrap();
+        dir.write_backup("t9", "新しいタブの本文").unwrap();
+        let restored = dir.restore();
+        assert_eq!(
+            summary(&restored),
+            [
+                ("t1".into(), Source::Empty, false, false),
+                ("t9".into(), Source::Backup, true, false),
+            ]
+        );
+        assert_eq!(restored.tabs[1].record.path, None);
+        assert_eq!(restored.active, 0);
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn crash_after_session_before_removing_the_backup_brings_the_tab_back() {
+        // タブを閉じた: session.json からタブを外した → （ここで落ちる）→ バックアップを消す。
+        // 閉じたはずのタブが戻るが、本文は失わない（消さない側に倒す）。
+        let dir = SessionDir::new(temp_root("crash-close"));
+        dir.write_backup("t2", "閉じたタブ").unwrap();
+        dir.save(&session_of(vec![untitled("t1", false)], 0))
+            .unwrap();
+        let restored = dir.restore();
+        assert_eq!(restored.tabs.len(), 2);
+        assert_eq!(restored.tabs[1].source, Source::Backup);
+        assert!(dir.backup_file("t2").exists());
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn crash_while_writing_a_backup_keeps_the_previous_one() {
+        // バックアップの一時ファイルを書いている途中で落ちた。前のバックアップが残り、一時ファイルは無視する。
+        let dir = SessionDir::new(temp_root("crash-temp"));
+        dir.write_backup("t1", "前の版").unwrap();
+        dir.save(&session_of(vec![untitled("t1", true)], 0))
+            .unwrap();
+        fs::write(dir.backup_dir().join("t1.txt.999-3.tmp"), "書きか").unwrap();
+        let restored = dir.restore();
+        assert_eq!(
+            summary(&restored),
+            [("t1".into(), Source::Backup, true, false)]
+        );
+        assert_eq!(dir.read_backup("t1").unwrap(), "前の版");
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn missing_session_restores_every_backup() {
+        let dir = SessionDir::new(temp_root("no-session"));
+        dir.write_backup("a", "1").unwrap();
+        dir.write_backup("b", "2").unwrap();
+        let restored = dir.restore();
+        assert!(restored.from_backups_only);
+        assert_eq!(
+            summary(&restored),
+            [
+                ("a".into(), Source::Backup, true, false),
+                ("b".into(), Source::Backup, true, false),
+            ]
+        );
+        assert_eq!(restored.active, 1);
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn corrupt_session_restores_every_backup_and_keeps_the_bad_file() {
+        let dir = SessionDir::new(temp_root("bad-session"));
+        dir.write_backup("a", "1").unwrap();
+        fs::write(dir.session_file(), b"{\"version\":1,\"tabs\":[").unwrap();
+        let restored = dir.restore();
+        assert!(restored.from_backups_only);
+        assert_eq!(
+            summary(&restored),
+            [("a".into(), Source::Backup, true, false)]
+        );
+        assert!(dir.root.join("session.json.bad").exists());
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn newer_session_version_is_kept_aside() {
+        let dir = SessionDir::new(temp_root("future"));
+        dir.write_backup("a", "1").unwrap();
+        fs::write(
+            dir.session_file(),
+            br#"{"version":99,"active":0,"tabs":[]}"#,
+        )
+        .unwrap();
+        let restored = dir.restore();
+        assert!(restored.from_backups_only);
+        assert_eq!(restored.tabs.len(), 1);
+        assert!(dir.root.join("session.json.bad").exists());
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn dirty_tab_without_backup_falls_back_and_says_so() {
+        let dir = SessionDir::new(temp_root("no-backup"));
+        dir.save(&session_of(
+            vec![file_tab("t1", "/x/a.txt", true), untitled("t2", true)],
+            0,
+        ))
+        .unwrap();
+        let restored = dir.restore();
+        assert_eq!(
+            summary(&restored),
+            [
+                ("t1".into(), Source::File("/x/a.txt".into()), false, true),
+                ("t2".into(), Source::Empty, false, true),
+            ]
+        );
+        fs::remove_dir_all(&dir.root).unwrap();
+    }
+
+    #[test]
+    fn unsafe_or_duplicate_ids_are_dropped() {
+        let dir = SessionDir::new(temp_root("bad-ids"));
+        dir.write_backup("t1", "1").unwrap();
+        // ディレクトリの外を指す ID。読みに行かない。
+        fs::write(dir.root.join("escape.txt"), "外").unwrap();
+        dir.save(&session_of(
+            vec![
+                untitled("t1", true),
+                untitled("t1", true),
+                untitled("../escape", true),
+            ],
+            0,
+        ))
+        .unwrap();
+        let restored = dir.restore();
+        assert_eq!(
+            summary(&restored),
+            [
+                ("t1".into(), Source::Backup, true, false),
+                ("".into(), Source::Empty, false, true),
+                ("".into(), Source::Empty, false, true),
+            ]
+        );
         fs::remove_dir_all(&dir.root).unwrap();
     }
 }

@@ -28,13 +28,14 @@ jobs:
       # Windows の実機確認用。ここから exe を取って docs/PLAN.md の手動確認を行う。
       - uses: actions/upload-artifact@v4
         with:
-          name: memo-${{ matrix.os }}
+          name: shitagaki-${{ matrix.os }}
           path: |
-            target/release/memo
-            target/release/memo.exe
+            target/release/shitagaki
+            target/release/shitagaki.exe
           if-no-files-found: error
       # ここから下は M0 の計測と動作確認。値は参考（CI の機械と画面は実機と違う）。
-      # 上の成果物を保存した後に行う（計測モードのビルドが target/release/memo を上書きするため）。
+      # 上の成果物を保存した後に行う（計測モードのビルドが target/release/shitagaki を上書きするため）。
+      # 計測スクリプトと計測モードは、使い捨てのセッションの保存先を使う（MEMO_SESSION_DIR）。
       - name: 計測用のファイルを作る
         shell: bash
         run: |
@@ -65,7 +66,7 @@ jobs:
           cargo build --release -p memo-app --features bench
           for f in "" testdata/1mb.txt testdata/10mb.txt; do
             echo "== ${f:-空}"
-            out=$(MEMO_BENCH_KEYS=20 target/release/memo $f 2>&1 > /dev/null)
+            out=$(MEMO_BENCH_KEYS=20 target/release/shitagaki $f 2>&1 > /dev/null)
             echo "$out"
             if [ -n "$f" ]; then
               bytes=$(echo "$out" | sed -n 's/.*text_bytes=\([0-9]*\).*/\1/p')

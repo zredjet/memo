@@ -1124,6 +1124,16 @@ impl Buffer {
         self.redraw = redraw;
     }
 
+    /// memo: すべての行の整形とレイアウトの結果を手放す（非アクティブになったタブ）。
+    /// 行ごとの `BufferLine::release_shaping` だけでは、次の `shape_until_scroll` が「何も変わっていない」として
+    /// 何もせずに戻り、見えている行が作り直されない（`Cached::Empty` は作り直しの印にならない）。
+    pub fn release_shaping(&mut self) {
+        for line in &mut self.lines {
+            line.release_shaping();
+        }
+        self.dirty |= DirtyFlags::RELAYOUT;
+    }
+
     /// Get the visible layout runs for rendering and other tasks.
     ///
     /// This returns an iterator over the laid-out runs that are visible in the

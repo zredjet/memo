@@ -1,21 +1,27 @@
-# memo（仮称）
+# Shitagaki（下書き）
 
 Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。開発中。
 
 - タブ、未保存でも失われない自動保存、次回起動時のタブ復元（Windows 11 のメモ帳と同じ考え方）
 - Rust。ツールキットを使わず、winit + softbuffer + cosmic-text で自前描画
 - 空の状態で 13MB、10MB のファイルを開いて 57MB（Linux での実測）。
-  macOS（Retina、900×600）では空で 43MB、10MB のファイルを開いて 84MB。内訳は `docs/M0-RESULTS.md` と `docs/M1-RESULTS.md`
+  macOS（Retina、900×600）では空で 43MB、10MB のファイルを開いて 84MB。内訳は `docs/M0-RESULTS.md`〜`docs/M2-RESULTS.md`
 
 ## 現在の状態
 
-編集の基本（タブ、アンドゥ、クリップボード、マウスでの選択、スクロールバー、メニュー、折り返し、拡大・縮小）まで。
-保存、自動保存、復元はまだない（M2・M3）。詳細は `docs/PLAN.md`。
+編集の基本（タブ、アンドゥ、クリップボード、マウスでの選択、スクロールバー、メニュー、折り返し、拡大・縮小）と、
+自動保存とセッション復元（未保存の本文はバックアップに残り、次の起動でタブごと戻る）まで。
+ファイルへの保存と文字コードの判定はまだない（M3）。詳細は `docs/PLAN.md`。
+
+セッションの保存先は macOS が `~/Library/Application Support/Shitagaki/`、Windows が `%LOCALAPPDATA%\Shitagaki\`。
 
 ## 動かす
 
 ```sh
 cargo run -p memo-app -- 好きなテキストファイル.txt
+
+# 普段のセッションに触れずに試すとき
+MEMO_SESSION_DIR=/tmp/shitagaki-try cargo run -p memo-app
 ```
 
 ## Claude Code で続きを作る

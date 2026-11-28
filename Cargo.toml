@@ -22,6 +22,12 @@ cosmic-text = "0.19"
 arboard = { version = "3.7", default-features = false }
 # OS 標準のメニュー（docs/DECISIONS.md D10）。Linux の GTK（既定の feature）は使わない。
 muda = { version = "0.20", default-features = false }
+# セッションの保存先（OS 標準のアプリデータ領域）の解決（docs/DECISIONS.md D10）。
+directories = "6"
+# 閉じるときの確認ダイアログ（docs/DECISIONS.md D10）。Linux の GTK と XDG portal（既定の feature）は使わない。
+rfd = { version = "0.18", default-features = false }
+# Windows の名前付きパイプ（二重起動の受け渡し、docs/DECISIONS.md D28）。依存の木にすでにある版に合わせる。
+windows-sys = "0.61"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

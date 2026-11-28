@@ -1,6 +1,7 @@
-# memo（仮称）
+# Shitagaki（下書き）
 
-Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。Rust 製。
+Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。Rust 製。アプリの名前は Shitagaki（`docs/DECISIONS.md` D27）。
+クレート名（`memo-core`、`memo-app`）と開発用の環境変数（`MEMO_*`）は、仮称の memo のまま。
 ツールキットを使わず、winit + softbuffer + cosmic-text でウィンドウの中身をすべて自前で描く。
 
 ## 優先順位
@@ -17,7 +18,7 @@ Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。Rust �
 - `docs/PLAN.md`: 今どこまでできていて、次に何をするか。**作業はここのマイルストーン順に進める。**
 - `docs/SPEC.md`: 何を作るか、何を作らないか、性能の目標。
 - `docs/ARCHITECTURE.md`: 構成、メモリ設計のルール、セッションファイル、自動保存。
-- `docs/DECISIONS.md`: なぜこの構成か（実測値つき）と、ユーザーの判断が必要な未決事項（Q1〜）。
+- `docs/DECISIONS.md`: なぜこの構成か（実測値つき）と、ユーザーの判断が必要な未決事項（Q3〜）。
 - `docs/DESIGN.md`: 見た目。デザインシステム「Aizome」から取り入れた色・寸法・言葉づかい。
 
 ## 変えてはいけないこと
@@ -27,7 +28,8 @@ Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。Rust �
 - **整形するのは見えている行だけ。** 本文全体を整形する処理を書かない（`docs/ARCHITECTURE.md`「メモリ設計のルール」2）。
 - 依存クレートを足す前にユーザーへ確認する。`docs/DECISIONS.md` D10 の表にあるものは確認不要。
 - `memo-core` を winit / softbuffer / cosmic-text に依存させない。
-- セッションとバックアップの書き込みは `memo_core::atomic::write_atomic` を通す。
+- セッションとバックアップの書き込みは `memo_core::atomic`（`write_atomic`、または `Staged` で書いてから確定）を通す。
+  確定の順序は I/O ワーカー（`crates/app/src/store.rs`）に任せる。
 - 自動保存で元のファイルを上書きしない。ユーザーのファイルやバックアップを黙って消さない。
 - `docs/SPEC.md`「対象外」の機能を足さない。
 - 色や寸法の直値を画面のコードに書かない。`crates/app/src/theme.rs` の名前を使う。画像・フォント・アニメーションを足さない。
@@ -39,7 +41,8 @@ Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。Rust �
 
 ```sh
 cargo build -p memo-app                 # デバッグビルド
-cargo run -p memo-app -- <ファイル...>   # 起動（引数のファイルをタブで開く）
+cargo run -p memo-app -- <ファイル...>   # 起動（引数のファイルをタブで開く。前回のタブも戻る）
+MEMO_SESSION_DIR=<ディレクトリ> cargo run -p memo-app   # 普段のセッションに触れずに起動する（保存先ごとに 1 つだけ起動できる）
 cargo build --release -p memo-app       # リリースビルド（計測はこちらで行う）
 cargo test --workspace
 cargo fmt --all -- --check
@@ -53,7 +56,7 @@ MEMO_BENCH_KEYS=20 cargo run --release -p memo-app --features bench -- <ファ�
 
 ```
 crates/core/   memo-core。画面に依存しないロジック。単体テストで守る。
-crates/app/    memo-app。ウィンドウ、描画、入力。実行ファイル名は memo。
+crates/app/    memo-app。ウィンドウ、描画、入力。実行ファイル名は shitagaki。
 docs/          仕様、設計、判断の記録、計画
 scripts/       計測用のスクリプト
 vendor/        手を入れた依存クレート（softbuffer、cosmic-text）。変更点と外し方は各ディレクトリの PATCHED.md。fmt / clippy / test の対象外

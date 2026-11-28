@@ -6,7 +6,7 @@
 //! 行の分け方は cosmic-text の `Buffer::set_text` と同じにする。改行は LF、CRLF、CR、LFCR の 4 種類で、
 //! 最後の行は必ず「改行なし」になる（本文が改行で終わるときは、最後に空の行が付く）。
 
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Write};
 
 /// 行の終わり方。cosmic-text の `LineEnding` と同じ区別。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +17,19 @@ pub enum LineEnd {
     LfCr,
     /// 本文の最後の行。
     None,
+}
+
+impl LineEnd {
+    /// 改行のバイト列。
+    pub fn as_bytes(self) -> &'static [u8] {
+        match self {
+            LineEnd::Lf => b"\n",
+            LineEnd::CrLf => b"\r\n",
+            LineEnd::Cr => b"\r",
+            LineEnd::LfCr => b"\n\r",
+            LineEnd::None => b"",
+        }
+    }
 }
 
 /// 読み込みの結果。
@@ -58,6 +71,22 @@ pub fn read_utf8_lines<R: BufRead>(
         lines,
         replaced_invalid,
     })
+}
+
+/// 行を順に UTF-8 で書き出し、書いたバイト数を返す。`read_utf8_lines` の逆で、読んだ行をそのまま渡すと元のバイト列に戻る
+/// （不正なバイトを置き換えた場合を除く）。本文全体を 1 つの文字列にしない（docs/ARCHITECTURE.md「メモリ設計のルール」5）。
+pub fn write_utf8_lines<'a, W: Write>(
+    mut writer: W,
+    lines: impl IntoIterator<Item = (&'a str, LineEnd)>,
+) -> io::Result<u64> {
+    let mut bytes = 0u64;
+    for (text, end) in lines {
+        writer.write_all(text.as_bytes())?;
+        writer.write_all(end.as_bytes())?;
+        bytes += (text.len() + end.as_bytes().len()) as u64;
+    }
+    writer.flush()?;
+    Ok(bytes)
 }
 
 /// 行に分けて `on_line` へ渡し、読んだバイト数を返す。手元に持つのは最も長い 1 行分のバッファだけ。
@@ -237,6 +266,27 @@ mod tests {
         let texts: Vec<_> = lines.iter().map(|(text, _)| text.as_str()).collect();
         assert_eq!(texts, ["ok", "\u{fffd}\u{fffd}\u{fffd}", "日"]);
         assert!(summary.replaced_invalid);
+    }
+
+    #[test]
+    fn writing_the_lines_back_gives_the_same_bytes() {
+        let alphabet = ["a", "\r", "\n", "語"];
+        let mut frontier = vec![String::new()];
+        for _ in 0..6 {
+            frontier = frontier
+                .iter()
+                .flat_map(|prefix| alphabet.iter().map(move |c| format!("{prefix}{c}")))
+                .collect();
+            for input in &frontier {
+                let (lines, _) = read(input.as_bytes(), 8192);
+                let mut out = Vec::new();
+                let written =
+                    write_utf8_lines(&mut out, lines.iter().map(|(t, e)| (t.as_str(), *e)))
+                        .unwrap();
+                assert_eq!(out, input.as_bytes(), "{input:?}");
+                assert_eq!(written, input.len() as u64);
+            }
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@
 macOS / Windows では使えない。libX11 と libXtst が要る。IME は確かめられない。
 
   xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
-    target/debug/memo a.txt b.txt &
+    target/debug/shitagaki a.txt b.txt &
     sleep 2
     scripts/xvfb-input.py move 270 18  click 270 18  type "hello"  key shift+Home
     import -window root shot.png

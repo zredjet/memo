@@ -8,7 +8,8 @@ license = "MIT AND LicenseRef-Aizome"
 repository.workspace = true
 
 [[bin]]
-name = "memo"
+# アプリの名前（docs/DECISIONS.md D27）。パッケージ名（memo-app）は変えていない。
+name = "shitagaki"
 path = "src/main.rs"
 
 [features]
@@ -22,3 +23,4 @@ softbuffer.workspace = true
 cosmic-text.workspace = true
 arboard.workspace = true
 muda.workspace = true
+rfd.workspace = true

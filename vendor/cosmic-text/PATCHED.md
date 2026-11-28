@@ -1,10 +1,12 @@
 # cosmic-text 0.19.0 に当てた変更
 
-crates.io の cosmic-text 0.19.0 を置き、次の 2 か所だけを変えた。ルートの `Cargo.toml` の `[patch.crates-io]` で、crates.io の版の代わりにこれを使う。
+crates.io の cosmic-text 0.19.0 を置き、次の 3 か所だけを変えた。ルートの `Cargo.toml` の `[patch.crates-io]` で、crates.io の版の代わりにこれを使う。
 
 1. `src/edit/editor.rs` の `delete_range` と `insert_at`: 複数行の削除と挿入を、行数に比例する時間で済ませる（`docs/DECISIONS.md` D21）。
 2. `src/buffer_line.rs` に `release_shaping` を足し、`src/buffer.rs` の `shape_until_scroll` で見えない行に使う:
    見えなくなった行の整形結果を、本当に手放す（D26）。
+3. `src/buffer.rs` に `Buffer::release_shaping` を足した: すべての行の結果を手放し、次の整形で見えている行を作り直させる
+   （M2 で、2 の使い方の誤りを直すために足した。下の「非アクティブなタブ」）。
 
 置いたのは `src`、`benches`、`Cargo.toml`、`README.md`、`CHANGELOG.md`、ライセンス。`tests`、`fonts`、`sample`、
 `screenshots` とシェルスクリプトは置いていない（ビルドには使わない。`Cargo.toml` に書かれたテストは、このリポジトリでは動かさない）。
@@ -42,14 +44,27 @@ crates.io の cosmic-text 0.19.0 を置き、次の 2 か所だけを変えた�
 - `BufferLine::release_shaping` を足した。整形とレイアウトの結果を空にする（`Cached::Empty`）。
 - `shape_until_scroll` の `prune` の 2 か所で、`reset_shaping` の代わりに `release_shaping` を呼ぶ。
   編集のときの `reset_shaping`（同じ行をすぐ作り直す）は変えていない。
-- memo-app の `Doc::drop_layout`（非アクティブなタブ）も `release_shaping` を使う。
+- memo-app の `Doc::drop_layout`（非アクティブなタブ）は `Buffer::release_shaping` を使う（次の節）。
 - `crates/app/src/doc.rs` のテスト `scrolling_through_does_not_keep_shaped_lines` が、スクロールし終えた後に
   残るメモリを数えて確かめる（元のままだと 3,000 行で 67MB 残り、テストが落ちる）。
+
+## 非アクティブなタブ（`Buffer::release_shaping`、M2 で足した）
+
+M1 では `Doc::drop_layout` が行ごとに `BufferLine::release_shaping` を呼んでいた。`shape_until_scroll` は、
+`Buffer` の変更の印が無く、どの行も「作り直しが要る」（`Cached::Unused`）でなければ、何もせずに戻る。
+`release_shaping` の後の行は `Cached::Empty` で、この印にならないため、一度読んだタブへ戻ると見えている行が作り直されず、
+編集領域が空のまま描かれた（スクロールや入力をすると戻る）。
+
+- `Buffer::release_shaping` を足した。すべての行の結果を手放し、`DirtyFlags::RELAYOUT` を立てる。
+  `RELAYOUT` は「整形結果のある行のレイアウトを捨てる」印で、手放した行には何もしない。次の `shape_until_scroll` が
+  見えている行を作り直す。
+- `crates/app/src/doc.rs` のテスト `coming_back_to_*_tab_lays_out_the_visible_lines` が確かめる。
 
 ## 次の版が出たら
 
 1. 新しい版の `delete_range` と `insert_at` が、行を 1 つずつ動かしていないこと、
-   `prune` で見えない行の結果を手放していることを確かめる。手放していなければ、`release_shaping` の変更だけ当て直す。
+   `prune` で見えない行の結果を手放していること、すべての行の結果を手放して見えている行を作り直させる手段があることを確かめる。
+   無いものだけ当て直す。
 2. ルートの `Cargo.toml` の `[patch.crates-io]` から外し、このディレクトリを消す。
 3. `crates/app` の `doc.rs` のテスト（大きな本文の全削除と取り消し、最後までのスクロール）が通ることを確かめる。
 

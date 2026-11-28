@@ -4,11 +4,11 @@
 //! 見えなくなった行の結果は捨てる。本文全体を整形しない。
 //! 読み込みでも本文全体を 1 つの文字列にしない。ファイルから 1 行ずつ `BufferLine` を作る。
 
-use std::io::{self, BufRead, Seek};
+use std::io::{self, BufRead, Seek, Write};
 
 use cosmic_text::{
     Action, Affinity, Attrs, AttrsList, Buffer, BufferLine, Change, Color, Cursor, Edit, Editor,
-    FontSystem, LineEnding, Metrics, Motion, Selection, Shaping, SwashCache, Wrap,
+    FontSystem, LineEnding, Metrics, Motion, Scroll, Selection, Shaping, SwashCache, Wrap,
 };
 use memo_core::history::{self, History, Kind, Pos};
 use memo_core::select;
@@ -60,12 +60,25 @@ pub fn read_lines<R: BufRead + Seek>(
     Ok((lines, summary))
 }
 
+/// カーソルとスクロールの位置。セッションに書き、次の起動で戻す（`memo_core::session::TabRecord`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Position {
+    /// 先頭に見えている行の番号と、その行の中でのずれ（物理ピクセル）。
+    pub scroll_line: usize,
+    pub scroll_offset: f32,
+    /// カーソルのある行の番号と、行の中での UTF-8 のバイト位置。
+    pub cursor_line: usize,
+    pub cursor_index: usize,
+}
+
 pub struct Doc {
     editor: Editor<'static>,
     /// 元に戻す／やり直すの履歴。タブごとに持つ（D5）。
     history: History,
     /// ダブルクリックで選んだ語の範囲。続けてドラッグしても、この語は選んだままにする。
     word_anchor: Option<(Cursor, Cursor)>,
+    /// 本文の版。本文が変わるたびに 1 つ進む（取り消し・やり直しも）。自動保存の起点に使う。
+    revision: u64,
 }
 
 impl Doc {
@@ -87,6 +100,7 @@ impl Doc {
             editor: Editor::new(buffer),
             history: History::new(),
             word_anchor: None,
+            revision: 0,
         };
         doc.shape(fonts);
         doc
@@ -276,6 +290,9 @@ impl Doc {
     pub fn undo(&mut self, fonts: &mut FontSystem) -> bool {
         let editor = &mut self.editor;
         let done = self.history.undo(|change| apply(editor, change));
+        if done {
+            self.revision += 1;
+        }
         self.shape(fonts);
         done
     }
@@ -283,6 +300,9 @@ impl Doc {
     pub fn redo(&mut self, fonts: &mut FontSystem) -> bool {
         let editor = &mut self.editor;
         let done = self.history.redo(|change| apply(editor, change));
+        if done {
+            self.revision += 1;
+        }
         self.shape(fonts);
         done
     }
@@ -290,6 +310,87 @@ impl Doc {
     /// 開いた直後（M3 からは保存した状態）と同じ本文か。
     pub fn is_clean(&self) -> bool {
         self.history.is_clean()
+    }
+
+    /// 開いた直後の状態を「元のファイルとは違う」ものにする。バックアップから戻した本文に使う
+    /// （取り消しを重ねても、元のファイルと同じ状態にはたどり着かない）。
+    pub fn forget_clean(&mut self) {
+        self.history.forget_clean();
+    }
+
+    /// 本文の版（`Doc::revision` のフィールドの説明）。
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// 本文が空か（改行も無い）。
+    pub fn is_empty(&self) -> bool {
+        self.editor
+            .with_buffer(|buffer| buffer.lines.len() == 1 && buffer.lines[0].text().is_empty())
+    }
+
+    /// 本文のバイト数（改行を含む）。非アクティブなタブの本文をどこまでメモリに残すかに使う。
+    /// 行を数えるだけで、整形はしない。
+    pub fn text_bytes(&self) -> usize {
+        self.editor.with_buffer(|buffer| {
+            buffer
+                .lines
+                .iter()
+                .map(|line| line.text().len() + line.ending().as_str().len())
+                .sum()
+        })
+    }
+
+    /// 本文を、行ごとの改行のまま UTF-8 で書き出す（バックアップ）。全文を 1 つの文字列にしない。
+    pub fn write_lines(&self, writer: impl Write) -> io::Result<u64> {
+        self.editor.with_buffer(|buffer| {
+            textfile::write_utf8_lines(
+                writer,
+                buffer.lines.iter().map(|line| {
+                    let end = match line.ending() {
+                        LineEnding::Lf => LineEnd::Lf,
+                        LineEnding::CrLf => LineEnd::CrLf,
+                        LineEnding::Cr => LineEnd::Cr,
+                        LineEnding::LfCr => LineEnd::LfCr,
+                        LineEnding::None => LineEnd::None,
+                    };
+                    (line.text(), end)
+                }),
+            )
+        })
+    }
+
+    pub fn position(&self) -> Position {
+        let cursor = self.editor.cursor();
+        let scroll = self.editor.with_buffer(|buffer| buffer.scroll());
+        Position {
+            scroll_line: scroll.line,
+            scroll_offset: scroll.vertical,
+            cursor_line: cursor.line,
+            cursor_index: cursor.index,
+        }
+    }
+
+    /// カーソルとスクロールの位置を戻す（起動時の復元）。本文の外を指していれば、内側へ寄せる。
+    pub fn set_position(&mut self, fonts: &mut FontSystem, position: Position) {
+        let cursor = self.editor.with_buffer(|buffer| {
+            let line = position.cursor_line.min(buffer.lines.len() - 1);
+            let text = buffer.lines[line].text();
+            let mut index = position.cursor_index.min(text.len());
+            while !text.is_char_boundary(index) {
+                index -= 1;
+            }
+            Cursor::new(line, index)
+        });
+        self.editor.set_selection(Selection::None);
+        self.editor.set_cursor(cursor);
+        // カーソルを置くと、カーソルが見える位置までスクロールする。その後で、保存したスクロール位置に戻す。
+        self.shape(fonts);
+        self.editor.with_buffer_mut(|buffer| {
+            let line = position.scroll_line.min(buffer.lines.len() - 1);
+            buffer.set_scroll(Scroll::new(line, position.scroll_offset.max(0.0), 0.0));
+        });
+        self.shape(fonts);
     }
 
     pub fn has_selection(&self) -> bool {
@@ -312,7 +413,10 @@ impl Doc {
         }
         self.editor.start_change();
         operation(&mut self.editor, fonts);
-        if let Some(change) = self.editor.finish_change() {
+        if let Some(change) = self.editor.finish_change()
+            && !change.items.is_empty()
+        {
+            self.revision += 1;
             self.history.record(to_history(change), kind, now_ms);
         }
         self.shape(fonts);
@@ -376,13 +480,11 @@ impl Doc {
     }
 
     /// 非アクティブになったタブの整形結果を捨てる。本文は残る。
-    /// `reset_shaping` は結果を持ち続けるので、手放す `release_shaping`（vendor/cosmic-text/PATCHED.md）を使う。
+    /// `reset_shaping` は結果を持ち続けるので、手放す `Buffer::release_shaping`（vendor/cosmic-text/PATCHED.md）を使う。
+    /// 行ごとの `BufferLine::release_shaping` では、次にアクティブにしたときに見えている行が作り直されない。
     pub fn drop_layout(&mut self) {
-        self.editor.with_buffer_mut(|buffer| {
-            for line in &mut buffer.lines {
-                line.release_shaping();
-            }
-        });
+        self.editor
+            .with_buffer_mut(|buffer| buffer.release_shaping());
     }
 
     pub fn draw(
@@ -686,5 +788,51 @@ mod tests {
                 "行の配列が余分に確保されている"
             );
         }
+    }
+
+    fn numbered(lines: usize) -> String {
+        (1..=lines).map(|i| format!("行 {i}\n")).collect()
+    }
+
+    #[test]
+    fn coming_back_to_a_scrolled_tab_lays_out_the_visible_lines() {
+        let mut fonts = fonts();
+        let mut doc = doc(&mut fonts, &numbered(60));
+        doc.set_position(
+            &mut fonts,
+            Position {
+                scroll_line: 7,
+                scroll_offset: 14.0,
+                cursor_line: 59,
+                cursor_index: 0,
+            },
+        );
+        let before = doc.scroll_lines();
+        assert_eq!(before.first, 7);
+        assert!(before.visible > 10, "{before:?}");
+        // 別のタブへ移って戻る（`App::activate`）。
+        doc.drop_layout();
+        doc.set_view(
+            &mut fonts,
+            Metrics::new(14.0, 20.0),
+            Rect::new(0, 0, 400, 300),
+            true,
+        );
+        assert_eq!(doc.scroll_lines(), before);
+    }
+
+    #[test]
+    fn coming_back_to_an_unscrolled_tab_lays_out_the_visible_lines() {
+        let mut fonts = fonts();
+        let mut doc = doc(&mut fonts, &numbered(60));
+        let before = doc.scroll_lines();
+        doc.drop_layout();
+        doc.set_view(
+            &mut fonts,
+            Metrics::new(14.0, 20.0),
+            Rect::new(0, 0, 400, 300),
+            true,
+        );
+        assert_eq!(doc.scroll_lines(), before);
     }
 }

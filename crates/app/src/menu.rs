@@ -10,6 +10,8 @@ use muda::{CheckMenuItem, ContextMenu, IsMenuItem, Menu, MenuItem, PredefinedMen
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
+use memo_core::paths::APP_NAME;
+
 use crate::command::Command;
 
 pub struct AppMenu {
@@ -68,12 +70,12 @@ impl AppMenu {
         if cfg!(target_os = "macos") {
             // 最初の項目はアプリのメニュー（タイトルは OS がアプリ名にする）。
             let app = Submenu::with_items(
-                "memo",
+                APP_NAME,
                 true,
                 &[
                     &PredefinedMenuItem::services(Some("サービス")),
                     &PredefinedMenuItem::separator(),
-                    &PredefinedMenuItem::hide(Some("memo を隠す")),
+                    &PredefinedMenuItem::hide(Some(&format!("{APP_NAME} を隠す"))),
                     &PredefinedMenuItem::hide_others(Some("ほかを隠す")),
                     &PredefinedMenuItem::show_all(Some("すべてを表示")),
                     &PredefinedMenuItem::separator(),
@@ -202,12 +204,13 @@ fn edit_items() -> Vec<Box<dyn IsMenuItem>> {
 }
 
 fn item(command: Command) -> MenuItem {
+    let quit = format!("{APP_NAME} を終了");
     let (text, key) = match command {
         Command::NewTab => ("新しいタブ", 'T'),
         Command::CloseTab => ("タブを閉じる", 'C'),
         Command::Quit => (
             if cfg!(target_os = "macos") {
-                "memo を終了"
+                &quit
             } else {
                 "終了"
             },

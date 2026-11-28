@@ -5,11 +5,16 @@
 //! - `key_ms`: 1 文字入力して全面を描き直すまで
 //! - `page_ms`: PageDown で 1 画面進めて全面を描き直すまで（新しい行の整形を含む）
 //! - `tab_switch_ms`: 開いたファイルのタブと空のタブを切り替えて全面を描き直すまで
+//! - `flush_ms`: 1 文字入力した直後に、待たずにバックアップを書き切るまで（一時ファイルへ書き、fsync して置き換え、
+//!   session.json も書く）。タブを切り替える直前やウィンドウが非アクティブになったときに、UI が待つ時間
 //!
 //! `MEMO_BENCH_SCROLL=1` を付けて起動すると、本文を 1 フレームに 1 画面ずつ最後まで送り、終えたら
 //! かかった時間とグリフのキャッシュの大きさを標準エラーへ出して、そのまま待つ。
 //! 送り終えた後のメモリを `scripts/measure-mem.sh` で外から測る（`MEMO_WAIT` を送り終える時間より長くする）。
 //! `MEMO_BENCH_ZOOM=<百分率>` で、本文の拡大率を変えてから始める。
+//!
+//! `MEMO_BENCH_PANIC=1` を付けると、1 文字入力を測った直後（まだバックアップに書いていない編集がある状態）でパニックする。
+//! パニックのときの緊急バックアップ（`App::rescue`）を確かめるのに使う。
 //!
 //! 変更の前後を比べる用途で使う。メモリは `scripts/measure-mem.sh` で測る。
 
@@ -80,9 +85,17 @@ pub fn run(app: &mut App, keys: usize) {
         app.insert_text("a");
         app.redraw();
     });
+    if std::env::var("MEMO_BENCH_PANIC").is_ok_and(|value| value == "1") {
+        panic!("計測モード: MEMO_BENCH_PANIC");
+    }
     let page = sample(keys, || {
         app.with_doc(|doc, fonts, _| doc.move_caret(fonts, Motion::PageDown, false));
         app.redraw();
+    });
+
+    let flush = sample(keys.min(5), || {
+        app.insert_text("b");
+        app.flush(Some(app.active));
     });
 
     // 新しいタブを作り、元のタブとの間を往復する。追加・切り替え・閉じるの経路を一通り通す。
@@ -103,6 +116,7 @@ pub fn run(app: &mut App, keys: usize) {
     report("key_ms", &key);
     report("page_ms", &page);
     report("tab_switch_ms", &switch);
+    report("flush_ms", &flush);
 }
 
 fn sample(count: usize, mut operation: impl FnMut()) -> Vec<Duration> {

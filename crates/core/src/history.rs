@@ -191,6 +191,11 @@ impl History {
         self.open = None;
     }
 
+    /// 保存した状態へは、もうたどり着けないことにする（バックアップから戻した本文）。
+    pub fn forget_clean(&mut self) {
+        self.clean = None;
+    }
+
     /// 保存した状態（または開いた直後の状態）と同じか。
     pub fn is_clean(&self) -> bool {
         self.clean == Some(self.undo.len())

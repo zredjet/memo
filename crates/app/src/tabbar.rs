@@ -1,13 +1,11 @@
 //! タブバー: タブの並び、マウスの当たり判定、描画。
 
-use std::path::PathBuf;
-
 use cosmic_text::{Attrs, Buffer};
 
-use crate::doc::Doc;
 use crate::layout::{Hover, Layout};
 use crate::paint::Rect;
 use crate::render::{Pen, ellipsized_label, label, label_width};
+use crate::tab::Tab;
 use crate::theme::{self, Theme};
 
 // タブの幅など、タブバー固有の寸法（論理ピクセル）。色と共通の寸法は theme.rs にある。
@@ -18,29 +16,6 @@ const TAB_CLOSE_WIDTH: f32 = 28.0;
 const NEW_TAB_WIDTH: f32 = 36.0;
 /// ホイール 1 目盛りでタブバーを動かす量。
 const WHEEL_STEP: f32 = 48.0;
-
-pub struct Tab {
-    pub title: String,
-    pub dirty: bool,
-    /// まだ読んでいないファイル。初めてアクティブになったときに読む（起動時に全タブを読まない）。
-    pub pending_path: Option<PathBuf>,
-    pub doc: Option<Doc>,
-    /// タブ名の整形結果と、そのときの幅（収まらない名前は途中を「…」にする）。
-    /// タブ名、倍率、幅が変わったら作り直す。
-    pub label: Option<(i32, Buffer)>,
-}
-
-impl Tab {
-    pub fn new(title: String, pending_path: Option<PathBuf>) -> Self {
-        Self {
-            title,
-            dirty: false,
-            pending_path,
-            doc: None,
-            label: None,
-        }
-    }
-}
 
 /// 「×」と「+」の整形結果。倍率が変わったら作り直す。
 #[derive(Default)]

@@ -1,5 +1,5 @@
 // ツールキットを使わず、ウィンドウの中身をすべて自前で描く。
-// セッション復元・自動保存・文字コード判定は未接続（docs/PLAN.md）。
+// 文字コード判定と、ファイルへの保存はまだ無い（M3。docs/PLAN.md）。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(feature = "bench")]
@@ -11,34 +11,53 @@ mod layout;
 mod menu;
 mod paint;
 mod render;
+mod saving;
 mod scrollbar;
+mod store;
+mod tab;
 mod tabbar;
 mod theme;
 
-use std::path::PathBuf;
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
 use cosmic_text::{Attrs, FontSystem, SwashCache};
+use memo_core::instance::{self, Instance};
+use memo_core::paths::APP_NAME;
+use memo_core::select::ClickCounter;
+use memo_core::session::{SessionDir, Source, WindowRecord};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use command::Command;
-use doc::Doc;
+use doc::{Doc, Position};
 use layout::{Hover, Layout};
-use memo_core::select::ClickCounter;
 use scrollbar::Scrollbar;
-use tabbar::{Marks, Strip, Tab};
+use store::Store;
+use tab::Tab;
+use tabbar::{Marks, Strip};
 use theme::Theme;
+
+/// 既定のウィンドウの大きさ（論理ピクセル）。計測もこの大きさで行う（docs/SPEC.md「性能の目標」）。
+const DEFAULT_WIDTH: f64 = 900.0;
+const DEFAULT_HEIGHT: f64 = 600.0;
+const MIN_WIDTH: f64 = 320.0;
+const MIN_HEIGHT: f64 = 200.0;
 
 /// イベントループに、ウィンドウのイベント以外で届くもの。
 enum UserEvent {
     /// メニューの項目が選ばれた（`menu::AppMenu`）。
     Menu(muda::MenuId),
+    /// I/O ワーカーが結果を送った（`store::Store`）。
+    Io,
+    /// 2 つ目の起動が、ファイルを開くよう頼んできた（`memo_core::instance`）。空ならウィンドウを前に出すだけ。
+    Open(Vec<PathBuf>),
 }
 
 struct App {
@@ -57,6 +76,8 @@ struct App {
     /// タブバーの横のスクロール量（物理ピクセル。`tabbar::Strip`）。
     tab_scroll: i32,
     untitled_seq: u32,
+    /// タブをアクティブにした回数。`Tab::used` に入れる。
+    use_tick: u64,
     modifiers: ModifiersState,
     pointer: (f32, f32),
     /// 本文の上でボタンを押したまま（ドラッグで選択範囲を伸ばす）。
@@ -74,9 +95,17 @@ struct App {
     clicks: ClickCounter,
     /// 初めて使うときに作る（`App::clipboard`）。
     clipboard: Option<arboard::Clipboard>,
-    /// 「終了」を選んだ。イベントを 1 つ処理し終えたら、イベントループを止める。
+    /// セッションの保存先と I/O ワーカー。保存先が見つからなければ `None`（自動保存も復元もしない）。
+    store: Option<Store>,
+    /// 最大化していないときのウィンドウの位置と大きさ。起動時はセッションから読んだもの。
+    window_geometry: Option<WindowRecord>,
+    /// ウィンドウを出した後で知らせること（起動時の復元で見つけた問題）。
+    notices: Vec<String>,
+    /// 「終了」を選んだ。イベントを 1 つ処理し終えたら、書き込んでからイベントループを止める。
     quit_requested: bool,
-    /// 起動した時刻。入力をまとめるかどうかを、ここからの経過時間で決める（`memo_core::history`）。
+    /// 終了の書き込みを済ませた。
+    shut_down: bool,
+    /// 起動した時刻。入力をまとめるかどうかと、自動保存の期限を、ここからの経過時間で決める。
     started: Instant,
     #[cfg(feature = "bench")]
     bench_keys: Option<usize>,
@@ -85,7 +114,8 @@ struct App {
 }
 
 impl App {
-    fn new(paths: Vec<PathBuf>) -> Self {
+    /// 前回のタブを戻し（本文はまだ読まない）、引数のファイルを足す。
+    fn new(paths: Vec<PathBuf>, store: Option<Store>) -> Self {
         let fonts = FontSystem::new();
         let attrs = theme::attrs(theme::pick_family(&fonts));
         let mut app = Self {
@@ -101,6 +131,7 @@ impl App {
             active: 0,
             tab_scroll: 0,
             untitled_seq: 0,
+            use_tick: 0,
             modifiers: ModifiersState::empty(),
             // ウィンドウの外。マウスが入ってくるまで、どのタブにも乗っていない扱いにする。
             pointer: (-1.0, -1.0),
@@ -112,34 +143,130 @@ impl App {
             marks: Marks::default(),
             clicks: ClickCounter::default(),
             clipboard: None,
+            store,
+            window_geometry: None,
+            notices: Vec::new(),
             quit_requested: false,
+            shut_down: false,
             started: Instant::now(),
             #[cfg(feature = "bench")]
             bench_keys: bench::requested_keys(),
             #[cfg(feature = "bench")]
             bench_scroll: bench::requested_scroll(),
         };
+        app.restore();
         #[cfg(feature = "bench")]
         if let Some(zoom) = bench::requested_zoom() {
             app.zoom = zoom;
         }
-        for path in paths {
-            let title = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.to_string_lossy().into_owned());
-            app.tabs.push(Tab::new(title, Some(path)));
+        if let Some(index) = app.open_paths(paths) {
+            app.active = index;
         }
         if app.tabs.is_empty() {
             app.push_untitled();
+            app.active = 0;
         }
+        app.mark_used(app.active);
         app
     }
 
-    fn push_untitled(&mut self) {
+    /// session.json とバックアップから、前回のタブを戻す（`SessionDir::restore`）。
+    fn restore(&mut self) {
+        let Some(store) = &self.store else { return };
+        let restored = store.dir.restore();
+        if let Some(view) = restored.view {
+            self.wrap = view.wrap;
+            if layout::ZOOM_STEPS.contains(&view.zoom) {
+                self.zoom = view.zoom;
+            }
+        }
+        self.window_geometry = restored.window;
+        for restored_tab in restored.tabs {
+            let mut record = restored_tab.record;
+            if record.id.is_empty() {
+                record.id = self.new_id();
+            }
+            let title = match &record.path {
+                Some(path) => file_title(path),
+                None => record.title.clone(),
+            };
+            if restored_tab.backup_missing {
+                let name = if title.is_empty() { "無題" } else { &title };
+                self.notices.push(format!(
+                    "「{name}」の未保存の変更が見つかりませんでした。{}",
+                    if record.path.is_some() {
+                        "ファイルの内容で開きます。"
+                    } else {
+                        "空のタブで開きます。"
+                    }
+                ));
+            }
+            self.tabs
+                .push(Tab::restored(record, restored_tab.source, title));
+        }
+        self.active = restored.active;
+        // 無題のタブの番号は、戻したものの続きから付ける。名前の無いもの（バックアップだけから戻したタブ）にも付ける。
+        self.untitled_seq = self
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.title.strip_prefix("無題 ")?.parse().ok())
+            .max()
+            .unwrap_or(0);
+        for index in 0..self.tabs.len() {
+            if self.tabs[index].path.is_none() && self.tabs[index].title.is_empty() {
+                self.tabs[index].title = self.next_untitled_title();
+            }
+        }
+    }
+
+    /// ファイルをタブで開く。すでに開いているファイルは、新しく開かずにそのタブを使う。
+    /// 最後に開いた（または見つけた）タブの位置を返す。本文は、アクティブになったときに読む。
+    fn open_paths(&mut self, paths: Vec<PathBuf>) -> Option<usize> {
+        let mut last = None;
+        for path in paths {
+            // 相対パスのまま覚えると、次の起動で作業ディレクトリが変わったときに別のファイルを指す。
+            let path = std::path::absolute(&path).unwrap_or(path);
+            if let Some(index) = self
+                .tabs
+                .iter()
+                .position(|tab| tab.path.as_ref() == Some(&path))
+            {
+                last = Some(index);
+                continue;
+            }
+            let id = self.new_id();
+            self.tabs.push(Tab::new(id, file_title(&path), Some(path)));
+            last = Some(self.tabs.len() - 1);
+        }
+        last
+    }
+
+    fn new_id(&self) -> String {
+        store::new_id(|id| {
+            self.tabs.iter().any(|tab| tab.id == id)
+                || self
+                    .store
+                    .as_ref()
+                    .is_some_and(|store| store.dir.backup_file(id).exists())
+        })
+    }
+
+    fn next_untitled_title(&mut self) -> String {
         self.untitled_seq += 1;
-        let title = format!("無題 {}", self.untitled_seq);
-        self.tabs.push(Tab::new(title, None));
+        format!("無題 {}", self.untitled_seq)
+    }
+
+    fn push_untitled(&mut self) {
+        let title = self.next_untitled_title();
+        let id = self.new_id();
+        self.tabs.push(Tab::new(id, title, None));
+    }
+
+    fn mark_used(&mut self, index: usize) {
+        self.use_tick += 1;
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.used = self.use_tick;
+        }
     }
 
     fn layout(&self) -> Option<Layout> {
@@ -155,67 +282,102 @@ impl App {
         })
     }
 
+    /// 画面の倍率。ウィンドウを作る前は 1。
+    fn scale(&self) -> f32 {
+        self.window
+            .as_ref()
+            .map_or(1.0, |window| window.scale_factor() as f32)
+    }
+
     fn request_redraw(&self) {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
     }
 
-    /// アクティブなタブの本文を（未読なら）読み、表示領域に合わせる。
+    /// アクティブなタブの本文を（まだメモリに無ければ）読み、表示領域に合わせる。
     fn prepare_active(&mut self) {
         let Some(layout) = self.layout() else { return };
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
         let (metrics, area, wrap) = (layout.text_metrics(self.zoom), layout.editor(), self.wrap);
-        match &mut tab.doc {
-            Some(doc) => doc.set_view(&mut self.fonts, metrics, area, wrap),
-            None => {
-                // 検証用: UTF-8 として読む。文字コード判定と、読めないときの表示は M3。
-                let lines = match tab.pending_path.take() {
-                    Some(path) => {
-                        let read = std::fs::File::open(&path).and_then(|file| {
-                            doc::read_lines(std::io::BufReader::new(file), &self.attrs)
-                        });
-                        match read {
-                            Ok((lines, summary)) => {
-                                if summary.replaced_invalid {
-                                    eprintln!(
-                                        "{}: UTF-8 として読めないバイトを置き換えた",
-                                        path.display()
-                                    );
-                                }
-                                lines
-                            }
-                            Err(error) => {
-                                eprintln!("{}: {error}", path.display());
-                                doc::empty_lines(&self.attrs)
-                            }
-                        }
-                    }
-                    None => doc::empty_lines(&self.attrs),
-                };
-                tab.doc = Some(Doc::new(&mut self.fonts, lines, metrics, area, wrap));
-            }
+        if let Some(doc) = &mut tab.doc {
+            doc.set_view(&mut self.fonts, metrics, area, wrap);
+            return;
         }
+        let lines = match &tab.source {
+            Source::File(path) => {
+                // 検証用: UTF-8 として読む。文字コード判定と、読めないときの表示は M3。
+                match read_file(path, &self.attrs) {
+                    Ok(lines) => lines,
+                    Err(error) => {
+                        eprintln!("{}: {error}", path.display());
+                        doc::empty_lines(&self.attrs)
+                    }
+                }
+            }
+            Source::Backup => {
+                let Some(store) = &self.store else { return };
+                let path = store.dir.backup_file(&tab.id);
+                match read_file(&path, &self.attrs) {
+                    Ok(lines) => lines,
+                    Err(error) => {
+                        // 空の本文で開くと、次の自動保存でバックアップを空で上書きしてしまう。開かずに知らせる。
+                        eprintln!("{}: {error}", path.display());
+                        if !tab.load_failed {
+                            tab.load_failed = true;
+                            let message = format!(
+                                "「{}」の未保存の変更を読めません。\n{}\n{error}",
+                                tab.title,
+                                path.display()
+                            );
+                            self.alert(&message);
+                        }
+                        return;
+                    }
+                }
+            }
+            Source::Empty => doc::empty_lines(&self.attrs),
+        };
+        let mut doc = Doc::new(&mut self.fonts, lines, metrics, area, wrap);
+        if tab.source == Source::Backup {
+            doc.forget_clean();
+        }
+        if tab.position != Position::default() {
+            let mut position = tab.position;
+            position.scroll_offset *= layout.scale;
+            doc.set_position(&mut self.fonts, position);
+        }
+        tab.dirty = tab.is_dirty(&doc);
+        tab.label = None;
+        tab.load_failed = false;
+        tab.doc = Some(doc);
     }
 
     fn activate(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
         }
-        if index != self.active
-            && let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut())
-        {
-            doc.drop_layout();
+        if index != self.active {
+            // 離れるタブの未保存の編集を、期限を待たずにバックアップへ書き始める（docs/SPEC.md F3）。
+            // 書き終わるのは待たない（1MB で約 27ms。fsync が大半）。本文はメモリに残るので失われない。
+            // 本文を手放すときは、書き終わるまで待つ（`App::release_doc`）。
+            self.write_now(self.active);
+            if let Some(doc) = self.tabs[self.active].doc.as_mut() {
+                doc.drop_layout();
+            }
         }
         self.active = index;
+        self.mark_used(index);
         self.preedit.clear();
         self.clicks.reset();
         if let Some(layout) = self.layout() {
             self.tab_scroll = self.strip(layout).scroll_to_show(index);
         }
         self.prepare_active();
+        self.enforce_text_limit();
+        self.save_session();
         self.refresh_hover();
         self.request_redraw();
     }
@@ -242,12 +404,15 @@ impl App {
         self.activate(self.tabs.len() - 1);
     }
 
+    /// タブを閉じる。未保存の変更があれば、先に確かめる。
     fn close_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
         }
-        // TODO(M2): 未保存の変更があるタブは確認してから閉じる。
-        self.tabs.remove(index);
+        if self.tabs[index].dirty && !self.confirm_discard(index) {
+            return;
+        }
+        let closed = self.tabs.remove(index);
         if self.tabs.is_empty() {
             self.push_untitled();
         }
@@ -258,11 +423,50 @@ impl App {
         };
         // 取り除いた後なので、古い位置のタブに drop_layout を掛けないよう先に合わせる。
         self.active = next;
+        // session.json からタブを外してから、バックアップを消す（この順序。docs/ARCHITECTURE.md「書き込みの順序」）。
+        // activate が session.json を書く。
         self.activate(next);
+        self.send(store::Job::RemoveBackup(closed.id));
     }
 
-    /// アクティブなタブの本文を操作する。操作の後、未保存の印を本文の状態に合わせる。
-    /// `operation` の 3 つ目の引数は、起動からの経過時間（ミリ秒）。
+    /// 未保存の変更があるタブを閉じてよいか、ユーザーに確かめる。
+    /// ファイルへの保存（M3）がまだ無いので、「閉じる」と「キャンセル」の 2 つ。M3 で「保存」を足す。
+    fn confirm_discard(&self, index: usize) -> bool {
+        let title = &self.tabs[index].title;
+        let close = "閉じる".to_owned();
+        let mut dialog = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title(APP_NAME)
+            .set_description(format!(
+                "「{title}」には、ファイルに保存していない変更があります。\nタブを閉じると、この変更は失われます。"
+            ))
+            .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                close.clone(),
+                "キャンセル".to_owned(),
+            ));
+        if let Some(window) = &self.window {
+            dialog = dialog.set_parent(window.as_ref());
+        }
+        // Windows（MessageBoxW）では、ボタンの名前を変えられず「OK」が返る。
+        match dialog.show() {
+            rfd::MessageDialogResult::Ok => true,
+            rfd::MessageDialogResult::Custom(label) => label == close,
+            _ => false,
+        }
+    }
+
+    /// 問題を知らせる（OS 標準のメッセージダイアログ）。
+    fn alert(&self, message: &str) {
+        let mut dialog = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title(APP_NAME)
+            .set_description(message);
+        if let Some(window) = &self.window {
+            dialog = dialog.set_parent(window.as_ref());
+        }
+        dialog.show();
+    }
+
     /// 今のタブの並び（横のスクロールを含む）。
     fn strip(&self, layout: Layout) -> Strip {
         Strip::new(layout, self.tabs.len(), self.tab_scroll)
@@ -279,17 +483,21 @@ impl App {
         self.started.elapsed().as_millis() as u64
     }
 
+    /// アクティブなタブの本文を操作する。本文が変わったら、未保存の印と自動保存を合わせる（`text_changed`）。
+    /// `operation` の 3 つ目の引数は、起動からの経過時間（ミリ秒）。
     fn with_doc(&mut self, operation: impl FnOnce(&mut Doc, &mut FontSystem, u64)) {
         let now_ms = self.now_ms();
-        let Some(tab) = self.tabs.get_mut(self.active) else {
+        let Some(doc) = self
+            .tabs
+            .get_mut(self.active)
+            .and_then(|tab| tab.doc.as_mut())
+        else {
             return;
         };
-        let Some(doc) = tab.doc.as_mut() else { return };
+        let before = doc.revision();
         operation(doc, &mut self.fonts, now_ms);
-        let dirty = !doc.is_clean();
-        if dirty != tab.dirty {
-            tab.dirty = dirty;
-            tab.label = None;
+        if doc.revision() != before {
+            self.text_changed(self.active, now_ms);
         }
         self.request_redraw();
     }
@@ -306,6 +514,26 @@ impl App {
         self.prepare_active();
         self.request_redraw();
     }
+
+    /// 2 つ目の起動から頼まれたファイルを開き、ウィンドウを前に出す。
+    fn on_open_request(&mut self, paths: Vec<PathBuf>) {
+        if let Some(index) = self.open_paths(paths) {
+            self.activate(index);
+        }
+        if let Some(window) = &self.window {
+            window.set_minimized(false);
+            window.focus_window();
+        }
+    }
+
+    /// 書き込んでから、イベントループを止める。ダイアログは出さない（docs/SPEC.md F4）。
+    fn shutdown(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.shut_down {
+            self.flush(None);
+            self.shut_down = true;
+        }
+        event_loop.exit();
+    }
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -313,10 +541,7 @@ impl ApplicationHandler<UserEvent> for App {
         if self.window.is_some() {
             return;
         }
-        let attributes = Window::default_attributes()
-            .with_title("memo")
-            .with_inner_size(LogicalSize::new(900.0, 600.0))
-            .with_min_inner_size(LogicalSize::new(320.0, 200.0));
+        let (attributes, position) = self.window_attributes(event_loop);
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Rc::new(window),
             Err(error) => {
@@ -325,6 +550,10 @@ impl ApplicationHandler<UserEvent> for App {
                 return;
             }
         };
+        if let Some(position) = position {
+            window.set_outer_position(position);
+            window.set_visible(true);
+        }
         window.set_ime_allowed(true);
 
         let surface = softbuffer::Context::new(window.clone())
@@ -343,18 +572,25 @@ impl ApplicationHandler<UserEvent> for App {
         self.menu = Some(menu);
         self.window = Some(window);
         self.prepare_active();
+        // 戻したタブ、新しく付けた ID、引数で開いたファイルを、すぐに session.json へ書く。
+        self.save_session();
         self.request_redraw();
+        for notice in std::mem::take(&mut self.notices) {
+            self.alert(&notice);
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => self.shutdown(event_loop),
+            // ほかのアプリへ移った。未保存の編集をすぐに書く（docs/SPEC.md F3）。
+            WindowEvent::Focused(false) => self.flush(None),
             WindowEvent::RedrawRequested => {
                 self.redraw();
                 #[cfg(feature = "bench")]
                 if let Some(keys) = self.bench_keys.take() {
                     bench::run(self, keys);
-                    event_loop.exit();
+                    self.shutdown(event_loop);
                 }
                 #[cfg(feature = "bench")]
                 if let Some(mut scroll) = self.bench_scroll.take()
@@ -429,30 +665,202 @@ impl ApplicationHandler<UserEvent> for App {
                     self.run(command);
                 }
             }
+            UserEvent::Io => self.receive_io(),
+            UserEvent::Open(paths) => self.on_open_request(paths),
         }
         self.exit_if_requested(event_loop);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.shut_down {
+            return;
+        }
+        self.write_due_backups();
+        self.schedule(event_loop);
+    }
+
+    /// OS から終了を求められたとき（macOS のログアウトなど）もここに来る。
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if !self.shut_down {
+            self.flush(None);
+            self.shut_down = true;
+        }
     }
 }
 
 impl App {
     fn exit_if_requested(&mut self, event_loop: &ActiveEventLoop) {
         if self.quit_requested {
-            // TODO(M2): 終了する前に、アクティブなタブのバックアップと session.json を書く。
-            event_loop.exit();
+            self.shutdown(event_loop);
         }
+    }
+
+    /// 前回のウィンドウの位置と大きさ。画面の外になる位置は使わず、画面より大きくしない。
+    ///
+    /// 位置は、ウィンドウを作った後に `set_outer_position` で置く（返す値の 2 つ目）。`with_position` は macOS では
+    /// 中身の左上、Windows では枠の左上を指し、保存した `outer_position`（どちらも枠の左上）と合わないため。
+    /// 置き直すまで見せないよう、そのときは見えない状態で作る。
+    fn window_attributes(
+        &self,
+        event_loop: &ActiveEventLoop,
+    ) -> (
+        winit::window::WindowAttributes,
+        Option<PhysicalPosition<i32>>,
+    ) {
+        let mut attributes = Window::default_attributes()
+            .with_title(APP_NAME)
+            .with_inner_size(LogicalSize::new(DEFAULT_WIDTH, DEFAULT_HEIGHT))
+            .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT));
+        let Some(geometry) = self.window_geometry else {
+            return (attributes, None);
+        };
+        // 左上の少し内側（タイトルバー）が、どれかの画面に入っていること。
+        let probe = (geometry.x + 40, geometry.y + 16);
+        let monitor = event_loop.available_monitors().find(|monitor| {
+            let (origin, size) = (monitor.position(), monitor.size());
+            (origin.x..origin.x + size.width as i32).contains(&probe.0)
+                && (origin.y..origin.y + size.height as i32).contains(&probe.1)
+        });
+        let screen = monitor
+            .clone()
+            .or_else(|| event_loop.primary_monitor())
+            .map(|monitor| monitor.size().to_logical::<f64>(monitor.scale_factor()));
+        let (mut width, mut height) = (f64::from(geometry.width), f64::from(geometry.height));
+        if let Some(screen) = screen {
+            width = width.min(screen.width);
+            height = height.min(screen.height);
+        }
+        attributes = attributes.with_inner_size(LogicalSize::new(
+            width.max(MIN_WIDTH),
+            height.max(MIN_HEIGHT),
+        ));
+        let position = monitor
+            .is_some()
+            .then(|| PhysicalPosition::new(geometry.x, geometry.y));
+        if position.is_some() {
+            attributes = attributes.with_visible(false);
+        }
+        (attributes.with_maximized(geometry.maximized), position)
     }
 }
 
+/// タブに出すファイルの名前。
+fn file_title(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+fn read_file(path: &Path, attrs: &Attrs) -> std::io::Result<doc::Lines> {
+    let file = std::fs::File::open(path)?;
+    let (lines, summary) = doc::read_lines(std::io::BufReader::new(file), attrs)?;
+    if summary.replaced_invalid {
+        eprintln!("{}: UTF-8 として読めないバイトを置き換えた", path.display());
+    }
+    Ok(lines)
+}
+
+thread_local! {
+    /// パニックフックから本文を書くための、App の場所。UI スレッドでだけ持つ（`main`）。
+    static RESCUE: Cell<*const App> = const { Cell::new(std::ptr::null()) };
+}
+
+/// パニックしたら、まだバックアップに入っていない本文を書く（`App::rescue`）。
+///
+/// `panic = "abort"` なので、パニックの後に App を安全に触る方法は無い。フックの中で、イベントループが持っている App を
+/// 生のポインタから読む。パニックした処理の途中の本文は壊れているかもしれないので、今あるバックアップは上書きせず、
+/// 新しい ID のファイルに書く（`App::rescue`）。UI スレッド以外（I/O ワーカーなど）のパニックでは何もしない。
+fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default(info);
+        let app = RESCUE.with(|cell| cell.replace(std::ptr::null()));
+        if !app.is_null() {
+            // SAFETY: `main` が `run_app` の間だけ置くポインタで、App はその間 `main` のスタックにある。
+            // 同じスレッドのパニックの途中なので、ほかに App を書き換えているものは無い（パニックした処理は止まっている）。
+            unsafe { (*app).rescue() };
+        }
+    }));
+}
+
+/// セッションの保存先。計測モードでは、指定が無ければ使い捨てのディレクトリにする（普段のセッションに触れない）。
+fn session_root() -> Option<PathBuf> {
+    #[cfg(feature = "bench")]
+    if std::env::var_os(memo_core::paths::SESSION_DIR_ENV).is_none() {
+        return Some(std::env::temp_dir().join(format!("memo-bench-{}", std::process::id())));
+    }
+    memo_core::paths::session_root()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+
+    // 同じ保存先で動いているものがあれば、ファイルを渡して終わる（docs/DECISIONS.md D28）。
+    let root = session_root();
+    let mut primary = None;
+    if let Some(root) = &root {
+        match instance::acquire(root) {
+            Ok(Instance::Primary(instance)) => primary = Some(instance),
+            Ok(Instance::Secondary) => {
+                return instance::forward(root, &paths).map_err(|error| {
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Error)
+                        .set_title(APP_NAME)
+                        .set_description(format!(
+                            "{APP_NAME} はすでに起動していますが、ファイルを渡せませんでした。\n{error}"
+                        ))
+                        .show();
+                    error.into()
+                });
+            }
+            Err(error) => eprintln!("{}: {error}", root.display()),
+        }
+    }
+
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     // メニューの項目は、muda が OS から受け取ってここへ渡す。イベントループへ送り、App::user_event で処理する。
     let proxy = event_loop.create_proxy();
     muda::MenuEvent::set_event_handler(Some(move |event: muda::MenuEvent| {
         let _ = proxy.send_event(UserEvent::Menu(event.id));
     }));
-    // 既定の ControlFlow::Wait のまま使う。入力が無い間は何も動かさない。
-    let mut app = App::new(paths);
-    event_loop.run_app(&mut app)?;
+
+    // 保存先のロックを取れたときだけ、セッションを読み書きする。取れなければ、復元も自動保存もしない。
+    let store = match (&root, &primary) {
+        (Some(root), Some(primary)) => {
+            let proxy = event_loop.create_proxy();
+            if let Err(error) = primary.listen(move |paths| {
+                let _ = proxy.send_event(UserEvent::Open(paths));
+            }) {
+                eprintln!("二重起動の受け付けを始められません: {error}");
+            }
+            let proxy = event_loop.create_proxy();
+            match Store::start(SessionDir::new(root), move || {
+                let _ = proxy.send_event(UserEvent::Io);
+            }) {
+                Ok(store) => Some(store),
+                Err(error) => {
+                    eprintln!("{}: {error}", root.display());
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+
+    // 既定の ControlFlow::Wait で始める。自動保存を待つ間だけ WaitUntil にする（App::schedule）。
+    let mut app = App::new(paths, store);
+    install_panic_hook();
+    RESCUE.with(|cell| cell.set(&app));
+    let result = event_loop.run_app(&mut app);
+    RESCUE.with(|cell| cell.set(std::ptr::null()));
+    drop(app);
+    drop(primary);
+    #[cfg(feature = "bench")]
+    if std::env::var_os(memo_core::paths::SESSION_DIR_ENV).is_none()
+        && let Some(root) = &root
+    {
+        let _ = std::fs::remove_dir_all(root);
+    }
+    result?;
     Ok(())
 }
