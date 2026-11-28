@@ -411,16 +411,15 @@ mod tests {
         assert_eq!(received, [std::env::current_dir().unwrap().join("a.txt")]);
 
         // ファイルなし（前に出すだけ）も届く。続けて送っても 1 つずつ届く。
+        // 絶対パスはそのまま届く（Windows では "/b" は絶対パスではないので、一時ディレクトリの下を使う）。
+        let absolute = std::env::temp_dir().join("b.txt");
         forward(&root, &[]).unwrap();
-        forward(&root, &[PathBuf::from("/b")]).unwrap();
+        forward(&root, std::slice::from_ref(&absolute)).unwrap();
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(5)).unwrap(),
             Vec::<PathBuf>::new()
         );
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-            [PathBuf::from("/b")]
-        );
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), [absolute]);
         drop(primary);
         let _ = fs::remove_dir_all(&root);
     }
@@ -436,11 +435,9 @@ mod tests {
         primary
             .listen(move |paths| tx.send(paths).unwrap())
             .unwrap();
-        forward(&root, &[PathBuf::from("/c")]).unwrap();
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-            [PathBuf::from("/c")]
-        );
+        let absolute = std::env::temp_dir().join("c.txt");
+        forward(&root, std::slice::from_ref(&absolute)).unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), [absolute]);
         drop(primary);
         let _ = fs::remove_dir_all(temp_root("long"));
     }
