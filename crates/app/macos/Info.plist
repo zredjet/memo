@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS の .app バンドルの Info.plist（docs/DECISIONS.md D39）。scripts/make-app.sh が、版の欄の印を Cargo.toml の版に置き換えて使う。
+  CFBundleDocumentTypes: Finder の「このアプリケーションで開く」と Dock へのドロップで受け付けるファイルの種類。
+  テキスト（public.text。プレーンテキスト、ソースコード、CSV、JSON などを含む）だけにする。
+  LSHandlerRank を Alternate にして、ほかのアプリの代わりに既定のアプリにはならないようにする。
+  アイコン、最低の OS の版（Q5）は M6 で足す。
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>ja</string>
+	<key>CFBundleDisplayName</key>
+	<string>Shitagaki</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Text</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.text</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleExecutable</key>
+	<string>shitagaki</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.zredjet.shitagaki</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Shitagaki</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>

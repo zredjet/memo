@@ -45,11 +45,13 @@ crates/
     statusbar.rs  ステータスバー（行と列、文字コード、改行コード。D38）
     scrollbar.rs  縦のスクロールバー（位置は行の番号から求める）
     menu.rs       OS 標準のメニュー（muda）と右クリックメニュー
+    macos.rs      macOS: Finder と Dock から開くファイルを受け取る（winit のデリゲートにメソッドを足す。D39）
     doc.rs        1 タブ分の編集領域。cosmic-text の Editor を包む。アンドゥの履歴を持つ
     paint.rs      ピクセルバッファへの矩形描画とクリップ
     theme.rs      色・文字の大きさ・余白。ライト／ダーク（docs/DESIGN.md）（実装済み）
     theme/aizome.rs  Aizome の値。MIT の対象外（LICENSE-AIZOME）（実装済み）
     bench.rs      計測モード（`--features bench` のときだけコンパイル）（実装済み）
+  app/macos/Info.plist  macOS の .app バンドルの Info.plist（`scripts/make-app.sh` が使う。D39）
 vendor/
   softbuffer/   softbuffer 0.4.8。macOS 実装だけ手を入れた（docs/DECISIONS.md D15、PATCHED.md）。ワークスペースの対象外
   cosmic-text/  cosmic-text 0.19.0。複数行の削除と挿入だけ手を入れた（D21、PATCHED.md）。ワークスペースの対象外

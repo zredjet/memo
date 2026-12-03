@@ -107,6 +107,19 @@ impl Tab {
         }
     }
 
+    /// 何も書いていない無題のタブか（本文が空で、一度も編集しておらず、バックアップも無い）。
+    /// タブがこれ 1 枚だけのときにファイルを開いたら、そのファイルのタブに置き換える（`App::open_paths`、D40）。
+    pub fn is_blank(&self) -> bool {
+        self.path.is_none()
+            && !self.dirty
+            && self.source == Source::Empty
+            && self.autosave.state() == State::Clean
+            && self
+                .doc
+                .as_ref()
+                .is_none_or(|doc| doc.revision() == 0 && doc.is_empty())
+    }
+
     /// 本文の状態から、未保存かどうかを決める。無題のタブは、空でなければ未保存。
     /// ファイルのタブは、保存した状態（取り消しでたどり着ける）と違うか、文字コードか改行を変えたら未保存。
     pub fn is_dirty(&self, doc: &Doc) -> bool {
@@ -145,5 +158,59 @@ impl Tab {
             file_stamp: self.file_stamp,
             lossy: self.lossy,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cosmic_text::{Action, Attrs, FontSystem, Metrics};
+
+    use super::*;
+    use crate::doc;
+    use crate::paint::Rect;
+
+    fn untitled() -> Tab {
+        Tab::new("t".into(), "無題 1".into(), None)
+    }
+
+    fn empty_doc(fonts: &mut FontSystem) -> Doc {
+        Doc::new(
+            fonts,
+            doc::empty_lines(&Attrs::new()),
+            Metrics::new(14.0, 20.0),
+            Rect::new(0, 0, 400, 300),
+            true,
+        )
+    }
+
+    #[test]
+    fn only_an_untouched_untitled_tab_is_blank() {
+        assert!(untitled().is_blank(), "まだ本文を作っていない無題のタブ");
+        let file = Tab::new(
+            "f".into(),
+            "a.txt".into(),
+            Some(PathBuf::from("/tmp/a.txt")),
+        );
+        assert!(!file.is_blank(), "ファイルのタブ");
+        let restored = Tab {
+            source: Source::Backup,
+            ..untitled()
+        };
+        assert!(!restored.is_blank(), "バックアップから戻すタブ");
+
+        let mut fonts = FontSystem::new();
+        let mut tab = untitled();
+        tab.doc = Some(empty_doc(&mut fonts));
+        assert!(tab.is_blank(), "空の本文を作っただけ");
+        let doc = tab.doc.as_mut().unwrap();
+        doc.type_text(&mut fonts, "x", 0);
+        assert!(!tab.is_blank(), "文字がある");
+        let doc = tab.doc.as_mut().unwrap();
+        doc.edit_key(&mut fonts, Action::Backspace, 1);
+        assert!(doc.is_empty());
+        assert!(
+            !tab.is_blank(),
+            "書いて消した（空でも、手を付けたタブは残す）"
+        );
     }
 }

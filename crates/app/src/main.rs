@@ -1,5 +1,4 @@
 // ツールキットを使わず、ウィンドウの中身をすべて自前で描く。
-// 文字コード判定と、ファイルへの保存はまだ無い（M3。docs/PLAN.md）。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(feature = "bench")]
@@ -10,6 +9,9 @@ mod files;
 mod findbar;
 mod input;
 mod layout;
+// Finder と Dock から開くファイルを受け取る（D39）。macOS だけの仕組み。
+#[cfg(target_os = "macos")]
+mod macos;
 mod menu;
 mod paint;
 mod render;
@@ -60,7 +62,8 @@ enum UserEvent {
     Menu(muda::MenuId),
     /// I/O ワーカーが結果を送った（`store::Store`）。
     Io,
-    /// 2 つ目の起動が、ファイルを開くよう頼んできた（`memo_core::instance`）。空ならウィンドウを前に出すだけ。
+    /// 2 つ目の起動（`memo_core::instance`）か、macOS の Finder や Dock（`macos`）が、ファイルを開くよう頼んできた。
+    /// 空ならウィンドウを前に出すだけ。
     Open(Vec<PathBuf>),
 }
 
@@ -115,6 +118,8 @@ struct App {
     shut_down: bool,
     /// 起動した時刻。入力をまとめるかどうかと、自動保存の期限を、ここからの経過時間で決める。
     started: Instant,
+    /// 開発用: `MEMO_BACKGROUND=1` で起動した。ファイルを開くよう頼まれても、ウィンドウを前に出さない（`main` の同じ指定を参照）。
+    background: bool,
     #[cfg(feature = "bench")]
     bench_keys: Option<usize>,
     #[cfg(feature = "bench")]
@@ -159,6 +164,7 @@ impl App {
             quit_requested: false,
             shut_down: false,
             started: Instant::now(),
+            background: std::env::var_os("MEMO_BACKGROUND").is_some(),
             #[cfg(feature = "bench")]
             bench_keys: bench::requested_keys(),
             #[cfg(feature = "bench")]
@@ -232,6 +238,9 @@ impl App {
     /// ファイルをタブで開く。すでに開いているファイルは、新しく開かずにそのタブを使う。
     /// 最後に開いた（または見つけた）タブの位置を返す。本文は、アクティブになったときに読む。
     fn open_paths(&mut self, paths: Vec<PathBuf>) -> Option<usize> {
+        // タブが、何も書いていない無題のタブ 1 枚だけなら、開いたファイルのタブに置き換える（D40）。
+        // 起動したときや、最後のタブを閉じたときにできる空のタブを残さない（引数で開いて起動したときと同じになる）。
+        let replace_blank = self.tabs.len() == 1 && self.tabs[0].is_blank();
         let mut last = None;
         for path in paths {
             // 相対パスのまま覚えると、次の起動で作業ディレクトリが変わったときに別のファイルを指す。
@@ -250,6 +259,13 @@ impl App {
             let id = self.new_id();
             self.tabs.push(Tab::new(id, file_title(&path), Some(path)));
             last = Some(self.tabs.len() - 1);
+        }
+        if let Some(index) = last.filter(|&index| replace_blank && index > 0) {
+            // 空のタブにはバックアップが無いので、消すものは無い。次に書く session.json から外れる。
+            self.tabs.remove(0);
+            // 取り除いたタブに触れないよう、アクティブなタブを先に合わせる（呼び出し元が続けて `activate` を呼ぶ）。
+            self.active = index - 1;
+            return Some(index - 1);
         }
         last
     }
@@ -614,7 +630,9 @@ impl App {
         if let Some(index) = self.open_paths(paths) {
             self.activate(index);
         }
-        if let Some(window) = &self.window {
+        if let Some(window) = &self.window
+            && !self.background
+        {
             window.set_minimized(false);
             window.focus_window();
         }
@@ -915,6 +933,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut builder = EventLoop::<UserEvent>::with_user_event();
     // 開発用: `MEMO_BACKGROUND=1` を付けて起動すると、起動したときに前に出ない（ほかのアプリで作業している人の入力を奪わずに、
     // 画面操作の道具で確かめるため）。macOS だけ（winit の起動時の前面化を切る。Windows には同じ指定が無い）。
+    // ファイルを開くよう頼まれたときに前に出さないのは、どの OS でも（`App::background`）。
     #[cfg(target_os = "macos")]
     if std::env::var_os("MEMO_BACKGROUND").is_some() {
         use winit::platform::macos::EventLoopBuilderExtMacOS;
@@ -926,6 +945,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     muda::MenuEvent::set_event_handler(Some(move |event: muda::MenuEvent| {
         let _ = proxy.send_event(UserEvent::Menu(event.id));
     }));
+    // macOS の Finder の「このアプリケーションで開く」と Dock へのドロップは、引数ではなく OS からのイベントで届く（D39）。
+    // 2 つ目の起動から届いたときと同じに扱う。
+    #[cfg(target_os = "macos")]
+    {
+        let proxy = event_loop.create_proxy();
+        if let Err(error) = macos::install(move |paths| {
+            let _ = proxy.send_event(UserEvent::Open(paths));
+        }) {
+            eprintln!("Finder や Dock からファイルを受け取れません: {error}");
+        }
+    }
 
     // 保存先のロックを取れたときだけ、セッションを読み書きする。取れなければ、復元も自動保存もしない。
     let store = match (&root, &primary) {

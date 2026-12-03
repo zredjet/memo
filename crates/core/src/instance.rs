@@ -424,6 +424,42 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// エクスプローラーで複数のファイルを選んで「プログラムから開く」と、ファイルごとにプロセスが一度に起動する
+    /// （docs/PLAN.md M5）。最初の起動が待ち受けを始める前から一斉に送り始めても、全部届く。
+    #[test]
+    fn many_forwards_at_once_all_arrive() {
+        let root = temp_root("many");
+        let Instance::Primary(primary) = acquire(&root).unwrap() else {
+            panic!("最初の起動にならない");
+        };
+        let mut expected: Vec<PathBuf> = (0..15)
+            .map(|i| std::env::temp_dir().join(format!("many-{i}.txt")))
+            .collect();
+        let senders: Vec<_> = expected
+            .iter()
+            .map(|path| {
+                let (root, path) = (root.clone(), path.clone());
+                thread::spawn(move || forward(&root, &[path]))
+            })
+            .collect();
+        thread::sleep(Duration::from_millis(200));
+        let (tx, rx) = mpsc::channel();
+        primary
+            .listen(move |paths| tx.send(paths).unwrap())
+            .unwrap();
+        for sender in senders {
+            sender.join().unwrap().unwrap();
+        }
+        let mut received: Vec<PathBuf> = (0..expected.len())
+            .flat_map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect();
+        received.sort();
+        expected.sort();
+        assert_eq!(received, expected);
+        drop(primary);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_long_root_still_works() {
         let mut root = temp_root("long");

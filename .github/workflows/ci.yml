@@ -58,6 +58,34 @@ jobs:
           Write-Output "== empty"; scripts\measure-mem.ps1
           Write-Output "== 1mb"; scripts\measure-mem.ps1 testdata\1mb.txt
           Write-Output "== 10mb"; scripts\measure-mem.ps1 testdata\10mb.txt
+      # .app バンドルを作り、OS からファイルを渡す（Finder の「このアプリケーションで開く」や Dock へのドロップと同じ
+      # Apple Event の経路。docs/DECISIONS.md D39）。起動していないとき（空の無題タブを置き換える。D40）と、
+      # 起動しているときの両方で、タブに開いたことを session.json で確かめる。計測モードのビルドより前に行う。
+      - name: バンドルと OS から開くファイル（macOS）
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          app="$PWD/$(scripts/make-app.sh | tail -n 1)"
+          dir=$(mktemp -d)
+          printf 'a\n' > "$dir/a.txt"
+          printf 'b\n' > "$dir/b.txt"
+          export SESSION="$dir/session/session.json"
+          tabs() {
+            python3 -c 'import json, os; print(" ".join(os.path.basename(t["path"] or "-") for t in json.load(open(os.environ["SESSION"]))["tabs"]))' 2>/dev/null
+          }
+          wait_tabs() {
+            for _ in $(seq 1 40); do
+              [ "$(tabs)" = "$1" ] && return 0
+              sleep 0.5
+            done
+            echo "::error::タブが「$1」にならない（「$(tabs)」）"
+            return 1
+          }
+          open -g --env MEMO_SESSION_DIR="$dir/session" -a "$app" "$dir/a.txt"
+          wait_tabs "a.txt"
+          open -g -a "$app" "$dir/b.txt"
+          wait_tabs "a.txt b.txt"
+          pkill -f Shitagaki.app/Contents/MacOS/shitagaki
       # ファイルを引数で渡して起動し、全部読めたことを確かめる（エクスプローラーで exe にドラッグしたときと同じ経路）。
       - name: 計測モード（引数のファイルの読み込みの確認を兼ねる）
         timeout-minutes: 10

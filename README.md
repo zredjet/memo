@@ -11,7 +11,8 @@ Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。開発�
 
 編集の基本（タブ、アンドゥ、クリップボード、マウスでの選択、スクロールバー、メニュー、折り返し、拡大・縮小）と、
 自動保存とセッション復元（未保存の本文はバックアップに残り、次の起動でタブごと戻る）、
-ファイルの読み書き（UTF-8、UTF-16、Shift_JIS、EUC-JP の判定と変換）、検索・置換とステータスバーまで。詳細は `docs/PLAN.md`。
+ファイルの読み書き（UTF-8、UTF-16、Shift_JIS、EUC-JP の判定と変換）、検索・置換とステータスバー、
+macOS の Finder・Dock と Windows のエクスプローラーの「プログラムから開く」まで。詳細は `docs/PLAN.md`。
 
 セッションの保存先は macOS が `~/Library/Application Support/Shitagaki/`、Windows が `%LOCALAPPDATA%\Shitagaki\`。
 
@@ -22,6 +23,12 @@ cargo run -p memo-app -- 好きなテキストファイル.txt
 
 # 普段のセッションに触れずに試すとき
 MEMO_SESSION_DIR=/tmp/shitagaki-try cargo run -p memo-app
+```
+
+macOS で Finder の「このアプリケーションで開く」や Dock へのドロップを使うには、.app バンドルを作る。
+
+```sh
+scripts/make-app.sh     # target/release/Shitagaki.app ができる。一度開くと「このアプリケーションで開く」に出る
 ```
 
 ## Claude Code で続きを作る

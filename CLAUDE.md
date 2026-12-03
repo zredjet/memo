@@ -44,6 +44,7 @@ cargo build -p memo-app                 # デバッグビルド
 cargo run -p memo-app -- <ファイル...>   # 起動（引数のファイルをタブで開く。前回のタブも戻る）
 MEMO_SESSION_DIR=<ディレクトリ> cargo run -p memo-app   # 普段のセッションに触れずに起動する（保存先ごとに 1 つだけ起動できる）
 cargo build --release -p memo-app       # リリースビルド（計測はこちらで行う）
+scripts/make-app.sh                     # macOS の .app バンドル（target/release/Shitagaki.app。Finder や Dock から開くのに要る）
 cargo test --workspace
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings

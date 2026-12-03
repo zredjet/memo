@@ -43,6 +43,8 @@ softbuffer は `vendor/softbuffer/`（macOS 実装に手を入れた 0.4.8）、
   本文をメモリから手放す前は、必ず書き終えてから（`App::release_doc`）。
 - 本文を変える操作は `Doc` のメソッド（`type_text`、`edit_key`、`paste`、`delete_selection`）を通す。履歴に記録される。
   `Editor` を直接触って本文を変えない（アンドゥで戻せなくなる）。本文を変えない操作は `navigate` / `click` / `drag`。
+- ファイルをタブで開くのは `App::open_paths` を通す（すでに開いているファイルはそのタブを使う。空の無題タブ 1 枚だけなら置き換える。D40）。
+  macOS の Finder と Dock から届くファイルは `macos.rs`（D39）が受け取り、2 つ目の起動から届くものと同じ `UserEvent::Open` で渡す。
 - ユーザーのファイルの読み書きは `files.rs`（文字コードと保存の中身は `memo_core::charset`）。2 択の確認は `App::choose` / `App::ask` を使い、
   1 つ目を「はい」とする問いの形で書く（Windows ではボタンの名前を変えられず「はい」「いいえ」になる。D32）。本文を失う側を既定のボタンにしない。
 - メニューとショートカットは `Command` に足す（`command.rs`）。キーの割り当ては `command::for_key`、メニューの項目は `menu.rs`。
