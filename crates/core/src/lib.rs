@@ -6,6 +6,7 @@ pub mod charset;
 pub mod history;
 pub mod instance;
 pub mod paths;
+pub mod search;
 pub mod select;
 pub mod session;
 pub mod textfile;

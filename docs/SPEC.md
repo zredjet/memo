@@ -85,6 +85,8 @@ Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。必要�
 ## ショートカット
 
 macOS では Ctrl を Cmd に読み替える。ただしタブの切り替えは macOS でも Ctrl+Tab（Cmd+Tab は OS が使う）。
+置換は macOS では Cmd+Option+F（Cmd+H は OS の「隠す」）。次・前を検索は macOS では Cmd+G / Cmd+Shift+G（F3 も効く）。
+`docs/DECISIONS.md` D37。
 
 | 操作 | キー |
 |---|---|
@@ -95,6 +97,7 @@ macOS では Ctrl を Cmd に読み替える。ただしタブの切り替えは
 | タブを閉じる | Ctrl+W |
 | 次のタブ / 前のタブ | Ctrl+Tab / Ctrl+Shift+Tab |
 | 検索 / 置換 | Ctrl+F / Ctrl+H |
+| 次を検索 / 前を検索 | F3 / Shift+F3 |
 | 拡大 / 縮小 / リセット | Ctrl++ / Ctrl+- / Ctrl+0 |
 
 ## 性能の目標

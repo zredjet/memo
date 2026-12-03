@@ -17,6 +17,8 @@ pub const LIGHT: Theme = Theme {
     primary: hex(0x13316d),       // ai-800
     primary_text: hex(0x1d448a),  // ai-700
     selection: hex(0xbad8f8),     // ai-200
+    focus: hex(0x3d72c1),         // ai-500
+    danger: hex(0xc52f15),        // shu-600
 };
 
 pub const DARK: Theme = Theme {
@@ -30,12 +32,17 @@ pub const DARK: Theme = Theme {
     primary: hex(0x91bbed),       // ai-300
     primary_text: hex(0x91bbed),  // ai-300
     selection: hex(0x1d448a),     // ai-700
+    focus: hex(0x91bbed),         // ai-300
+    danger: hex(0xf8907f),        // shu-300
 };
 
 // 寸法は論理ピクセル。描くときに倍率を掛ける（`Layout::px`）。
 
-/// size.control-md。タブバーの高さ。
-pub const TAB_BAR_HEIGHT: f32 = 36.0;
+/// size.control-md。タブバーと、検索バーの 1 段の高さ。
+pub const CONTROL_MD: f32 = 36.0;
+pub const TAB_BAR_HEIGHT: f32 = CONTROL_MD;
+/// size.control-sm。ステータスバーの高さ、検索バーの入力欄とボタンの高さ。
+pub const CONTROL_SM: f32 = 28.0;
 /// space-1。タブ名と「×」の間。
 pub const SPACE_1: f32 = 4.0;
 /// space-2。編集領域の上の余白。
@@ -48,6 +55,9 @@ pub const BODY_LINE_HEIGHT: f32 = 22.0;
 /// type.label（14px / 20px）。タブ名。太さ 500 は採らない（別の書体ファイルを読み込むことになるため）。
 pub const LABEL_SIZE: f32 = 14.0;
 pub const LABEL_LINE_HEIGHT: f32 = 20.0;
+/// type.caption（12px / 18px）。ステータスバー。
+pub const CAPTION_SIZE: f32 = 12.0;
+pub const CAPTION_LINE_HEIGHT: f32 = 18.0;
 /// 区切り線の太さ。
 pub const BORDER_WIDTH: f32 = 1.0;
 /// Tabs コンポーネントの、選択中タブの下線の太さ。

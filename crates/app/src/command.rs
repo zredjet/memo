@@ -4,6 +4,7 @@ use memo_core::session::{Encoding, Eol};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::App;
+use crate::findbar::{self, Focus};
 use crate::layout;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +28,14 @@ pub enum Command {
     Copy,
     Paste,
     SelectAll,
+    /// 検索バーを開く（検索だけ / 置換も）。
+    Find,
+    Replace,
+    /// 次を検索 / 前を検索。
+    FindNext,
+    FindPrev,
+    /// 大文字と小文字を区別するかを切り替える。
+    ToggleCase,
     ToggleWrap,
     ZoomIn,
     ZoomOut,
@@ -51,6 +60,11 @@ impl Command {
             Command::Copy,
             Command::Paste,
             Command::SelectAll,
+            Command::Find,
+            Command::Replace,
+            Command::FindNext,
+            Command::FindPrev,
+            Command::ToggleCase,
             Command::ToggleWrap,
             Command::ZoomIn,
             Command::ZoomOut,
@@ -79,6 +93,11 @@ impl Command {
             Command::Copy => "copy",
             Command::Paste => "paste",
             Command::SelectAll => "select-all",
+            Command::Find => "find",
+            Command::Replace => "replace",
+            Command::FindNext => "find-next",
+            Command::FindPrev => "find-prev",
+            Command::ToggleCase => "toggle-case",
             Command::ToggleWrap => "toggle-wrap",
             Command::ZoomIn => "zoom-in",
             Command::ZoomOut => "zoom-out",
@@ -132,6 +151,14 @@ pub fn for_key(key: &Key, modifiers: ModifiersState) -> Option<Command> {
             Command::NextTab
         });
     }
+    // 次を検索 / 前を検索。Windows の慣習（macOS では Cmd+G / Cmd+Shift+G も使える）。
+    if *key == Key::Named(NamedKey::F3) && !command_key(modifiers) {
+        return Some(if shift {
+            Command::FindPrev
+        } else {
+            Command::FindNext
+        });
+    }
     if !command_key(modifiers) {
         return None;
     }
@@ -153,6 +180,17 @@ pub fn for_key(key: &Key, modifiers: ModifiersState) -> Option<Command> {
         Command::CloseTab
     } else if is("a") && !shift {
         Command::SelectAll
+    } else if is("f") && !shift && !modifiers.alt_key() {
+        Command::Find
+    } else if is("h") && !shift && !cfg!(target_os = "macos") {
+        // macOS の Cmd+H は「隠す」（OS の慣習）。置換は Cmd+Option+F（メニューが受け取る。D37）。
+        Command::Replace
+    } else if is("g") && cfg!(target_os = "macos") {
+        if shift {
+            Command::FindPrev
+        } else {
+            Command::FindNext
+        }
     } else if is("x") && !shift {
         Command::Cut
     } else if is("c") && !shift {
@@ -201,10 +239,11 @@ impl App {
                 };
                 self.activate((self.active + step) % count);
             }
-            Command::Undo => self.with_doc(|doc, fonts, _| {
+            // 編集の操作は、入力先（本文か、検索バーの入力欄）に対して行う。
+            Command::Undo => self.with_focused(|doc, fonts, _| {
                 doc.undo(fonts);
             }),
-            Command::Redo => self.with_doc(|doc, fonts, _| {
+            Command::Redo => self.with_focused(|doc, fonts, _| {
                 doc.redo(fonts);
             }),
             Command::Cut => {
@@ -212,7 +251,7 @@ impl App {
                 if let Some(text) = self.selected_text()
                     && self.set_clipboard(text)
                 {
-                    self.with_doc(|doc, fonts, now_ms| doc.delete_selection(fonts, now_ms));
+                    self.with_focused(|doc, fonts, now_ms| doc.delete_selection(fonts, now_ms));
                 }
             }
             Command::Copy => {
@@ -234,9 +273,19 @@ impl App {
                 else {
                     return;
                 };
-                self.with_doc(|doc, fonts, now_ms| doc.paste(fonts, &text, now_ms));
+                let text = if self.find.focus == Focus::Editor {
+                    text.as_str()
+                } else {
+                    findbar::single_line(&text)
+                };
+                self.with_focused(|doc, fonts, now_ms| doc.paste(fonts, text, now_ms));
             }
-            Command::SelectAll => self.with_doc(|doc, fonts, _| doc.select_all(fonts)),
+            Command::SelectAll => self.with_focused(|doc, fonts, _| doc.select_all(fonts)),
+            Command::Find => self.open_find(false),
+            Command::Replace => self.open_find(true),
+            Command::FindNext => self.search_step(true),
+            Command::FindPrev => self.search_step(false),
+            Command::ToggleCase => self.toggle_case(),
             Command::ToggleWrap => {
                 self.wrap = !self.wrap;
                 if let Some(menu) = &self.menu {
@@ -260,8 +309,12 @@ impl App {
         }
     }
 
-    fn selected_text(&self) -> Option<String> {
-        self.tabs.get(self.active)?.doc.as_ref()?.copy()
+    /// 入力先（本文か、検索バーの入力欄）で選んでいる文字列。
+    fn selected_text(&mut self) -> Option<String> {
+        match self.find.focus {
+            Focus::Editor => self.tabs.get(self.active)?.doc.as_ref()?.copy(),
+            focus => self.find.field_mut(focus)?.copy(),
+        }
     }
 
     /// クリップボードを、初めて使うときに用意する（起動時には作らない）。
@@ -340,6 +393,20 @@ mod tests {
             Some(Command::ZoomIn)
         );
         assert_eq!(for_key(&key(";"), command), Some(Command::ZoomIn));
+        assert_eq!(for_key(&key("f"), command), Some(Command::Find));
+        let f3 = Key::Named(NamedKey::F3);
+        assert_eq!(
+            for_key(&f3, ModifiersState::empty()),
+            Some(Command::FindNext)
+        );
+        assert_eq!(for_key(&f3, ModifiersState::SHIFT), Some(Command::FindPrev));
+        if cfg!(target_os = "macos") {
+            // Cmd+H は OS の「隠す」に残す。
+            assert_eq!(for_key(&key("h"), command), None);
+            assert_eq!(for_key(&key("g"), command), Some(Command::FindNext));
+        } else {
+            assert_eq!(for_key(&key("h"), command), Some(Command::Replace));
+        }
         assert_eq!(for_key(&key("z"), ModifiersState::empty()), None);
         // タブの巡回は、macOS でも Ctrl+Tab。
         let tab = Key::Named(NamedKey::Tab);

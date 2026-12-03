@@ -10,9 +10,11 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 
 use crate::App;
 use crate::doc::DocColors;
+use crate::findbar::{Focus, Geometry};
 use crate::layout::Hover;
 use crate::paint::{Canvas, Rect};
 use crate::tabbar::Bar;
+use crate::theme;
 
 /// グリフの画像のキャッシュに置く数と大きさの上限。どちらかを超えたら空にする（docs/ARCHITECTURE.md「メモリ設計のルール」7、D17）。
 /// 実測（docs/M0-RESULTS.md）で 1 字あたり約 1KB（14px、倍率 2）。拡大率 300% では約 6KB になり、数だけで抑えると
@@ -32,6 +34,7 @@ impl App {
         ) else {
             return;
         };
+        let status_items = self.status_items();
         let Self {
             window,
             surface,
@@ -46,6 +49,8 @@ impl App {
             marks,
             tab_scroll,
             zoom,
+            find,
+            status,
             ..
         } = self;
         let (theme, active) = (*theme, *active);
@@ -78,38 +83,73 @@ impl App {
                 hover: *hover,
             };
             tab_bar.draw(&mut pen, tabs, marks);
+            find.draw(&mut pen, &layout, theme, attrs, *hover);
 
+            let focus = find.focus;
             let area = layout.editor();
+            // キーボードの入力先のカーソル（IME の候補ウィンドウと、変換中の文字列を出す位置）。
+            let mut caret = None;
             if let Some(doc) = tabs.get_mut(active).and_then(|tab| tab.doc.as_mut()) {
                 let colors = DocColors {
                     text: theme.text,
-                    caret: theme.primary,
+                    // 入力先が検索バーのときは、本文のカーソルを描かない（選んだ一致は選択範囲で見える）。
+                    caret: if focus == Focus::Editor {
+                        theme.primary
+                    } else {
+                        theme::HIDDEN
+                    },
                     selection: theme.selection,
                     selected_text: theme.text,
                 };
                 doc.draw(pen.fonts, pen.swash, pen.canvas, area, &colors);
-
-                if let Some((caret_x, caret_y)) = doc.caret() {
-                    let (x, y) = (area.x + caret_x, area.y + caret_y);
+                if focus == Focus::Editor
+                    && let Some((x, y)) = doc.caret()
+                {
                     let line = doc.line_height().round() as i32;
-                    if let Some(window) = window {
-                        // IME の候補ウィンドウをカーソルの位置に出させる。
-                        window.set_ime_cursor_area(
-                            PhysicalPosition::new(x, y),
-                            PhysicalSize::new(1, line.max(1) as u32),
-                        );
-                    }
-                    if !preedit.is_empty() {
-                        // 変換中の文字列。下線を付けて本文の上に重ねる。
-                        let border = layout.border();
-                        let mut composing =
-                            label(pen.fonts, preedit, attrs, layout.text_metrics(*zoom));
-                        let width = label_width(&composing).ceil() as i32;
-                        pen.canvas.fill(Rect::new(x, y, width, line), theme.surface);
-                        pen.label(&mut composing, x, y, area, theme.text);
-                        pen.canvas
-                            .fill(Rect::new(x, y + line - border, width, border), theme.text);
-                    }
+                    caret = Some((
+                        area.x + x,
+                        area.y + y,
+                        line,
+                        layout.text_metrics(*zoom),
+                        area,
+                    ));
+                }
+            }
+            if let Some(field) = Geometry::new(&layout).and_then(|geometry| geometry.field(focus)) {
+                let field_area = Geometry::text_area(&layout, field);
+                if let Some((x, y)) = find.field_mut(focus).and_then(|doc| doc.caret()) {
+                    let line = field_area.h;
+                    caret = Some((
+                        field_area.x + x,
+                        field_area.y + y,
+                        line,
+                        layout.label_metrics(),
+                        field_area,
+                    ));
+                }
+            }
+
+            if let Some((x, y, line, metrics, clip)) = caret {
+                if let Some(window) = window {
+                    // IME の候補ウィンドウをカーソルの位置に出させる。
+                    window.set_ime_cursor_area(
+                        PhysicalPosition::new(x, y),
+                        PhysicalSize::new(1, line.max(1) as u32),
+                    );
+                }
+                if !preedit.is_empty() {
+                    // 変換中の文字列。下線を付けて、入力先の上に重ねる。
+                    let border = layout.border();
+                    let mut composing = label(pen.fonts, preedit, attrs, metrics);
+                    let width = label_width(&composing).ceil() as i32;
+                    pen.canvas.set_clip(Some(clip));
+                    pen.canvas.fill(Rect::new(x, y, width, line), theme.surface);
+                    pen.canvas.set_clip(None);
+                    pen.label(&mut composing, x, y, clip, theme.text);
+                    pen.canvas.set_clip(Some(clip));
+                    pen.canvas
+                        .fill(Rect::new(x, y + line - border, width, border), theme.text);
+                    pen.canvas.set_clip(None);
                 }
             }
 
@@ -122,10 +162,29 @@ impl App {
                 };
                 pen.canvas.fill(bar.thumb, color);
             }
+            status.draw(&mut pen, &layout, theme, attrs, status_items);
         }
 
         let _ = frame.present();
         trim_glyph_cache(swash);
+    }
+}
+
+impl App {
+    /// ステータスバーの項目（行と列、文字コード、改行コード）。本文を読めていないタブでは行と列を出さない。
+    fn status_items(&self) -> [String; 3] {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return Default::default();
+        };
+        let position = tab.doc.as_ref().map_or(String::new(), |doc| {
+            let (line, column) = doc.line_column();
+            format!("行 {line}、列 {column}")
+        });
+        [
+            position,
+            crate::menu::encoding_name(tab.encoding).to_owned(),
+            crate::menu::eol_name(tab.eol).to_owned(),
+        ]
     }
 }
 

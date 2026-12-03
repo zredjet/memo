@@ -36,6 +36,9 @@ softbuffer は `vendor/softbuffer/`（macOS 実装に手を入れた 0.4.8）、
 
 - 文字の挿入は `App::insert_text` を通す。本文を変える操作は `App::with_doc` の中で行う。
   `with_doc` が本文の版（`Doc::revision`）の変化を見て、未保存の印と自動保存（`App::text_changed`）を合わせる。
+- キーボードの入力先は、本文か検索バーの入力欄（`findbar::Focus`）。文字、カーソル移動、編集のコマンドのように入力先へ送る操作は
+  `App::with_focused` を通す。検索バーの入力欄も `Doc` だが本文ではない（未保存の印や自動保存にかかわらない）。
+  macOS ではメニューのショートカットがキーより先に届くので、入力先による振り分けは `Command::run` の中で行う（D37）。
 - バックアップと session.json は `crates/app/src/saving.rs` と `store.rs` を通して書く。I/O ワーカーへ頼んだ順に確定する。
   本文をメモリから手放す前は、必ず書き終えてから（`App::release_doc`）。
 - 本文を変える操作は `Doc` のメソッド（`type_text`、`edit_key`、`paste`、`delete_selection`）を通す。履歴に記録される。

@@ -2,6 +2,7 @@
 
 use cosmic_text::Metrics;
 
+use crate::findbar::Part;
 use crate::paint::Rect;
 use crate::theme;
 
@@ -28,6 +29,8 @@ pub enum Hover {
     NewTab,
     /// スクロールバーのつまみ。
     Thumb,
+    /// 検索バーのボタン。
+    Find(Part),
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +38,8 @@ pub struct Layout {
     pub scale: f32,
     pub width: i32,
     pub height: i32,
+    /// 検索バーの段の数。閉じていれば 0、検索だけなら 1、置換も出していれば 2。
+    pub find_rows: i32,
 }
 
 impl Layout {
@@ -50,15 +55,31 @@ impl Layout {
         self.px(theme::BORDER_WIDTH).max(1)
     }
 
+    /// 検索バー（タブバーの下）。閉じていれば `None`。下端に編集領域との区切り線を含む。
+    pub fn find_bar(&self) -> Option<Rect> {
+        (self.find_rows > 0).then(|| {
+            let height = self.find_rows * self.px(theme::CONTROL_MD) + self.border();
+            Rect::new(0, self.bar_height(), self.width, height)
+        })
+    }
+
+    /// ステータスバー（ウィンドウの下端）。上端に編集領域との区切り線を含む。
+    pub fn status_bar(&self) -> Rect {
+        let height = self.px(theme::CONTROL_SM);
+        Rect::new(0, self.height - height, self.width, height)
+    }
+
     /// 本文を描く領域。
     pub fn editor(&self) -> Rect {
         let side = self.px(theme::SPACE_3);
-        let top = self.bar_height() + self.px(theme::SPACE_2);
+        let find = self.find_bar().map_or(0, |bar| bar.h);
+        let top = self.bar_height() + find + self.px(theme::SPACE_2);
+        let bottom = self.status_bar().y;
         Rect::new(
             side,
             top,
             (self.width - side * 2).max(1),
-            (self.height - top).max(1),
+            (bottom - top).max(1),
         )
     }
 
@@ -72,6 +93,14 @@ impl Layout {
         Metrics::new(
             theme::LABEL_SIZE * self.scale,
             theme::LABEL_LINE_HEIGHT * self.scale,
+        )
+    }
+
+    /// ステータスバーの文字の大きさ。
+    pub fn caption_metrics(&self) -> Metrics {
+        Metrics::new(
+            theme::CAPTION_SIZE * self.scale,
+            theme::CAPTION_LINE_HEIGHT * self.scale,
         )
     }
 }

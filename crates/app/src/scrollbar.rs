@@ -88,6 +88,7 @@ mod tests {
             scale: 1.0,
             width: 800,
             height: 600,
+            find_rows: 0,
         }
     }
 

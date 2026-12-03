@@ -7,8 +7,9 @@
 mod aizome;
 
 pub use aizome::{
-    BODY_LINE_HEIGHT, BODY_SIZE, BORDER_WIDTH, DARK, LABEL_LINE_HEIGHT, LABEL_SIZE, LIGHT, SPACE_1,
-    SPACE_2, SPACE_3, TAB_BAR_HEIGHT, TAB_UNDERLINE,
+    BODY_LINE_HEIGHT, BODY_SIZE, BORDER_WIDTH, CAPTION_LINE_HEIGHT, CAPTION_SIZE, CONTROL_MD,
+    CONTROL_SM, DARK, LABEL_LINE_HEIGHT, LABEL_SIZE, LIGHT, SPACE_1, SPACE_2, SPACE_3,
+    TAB_BAR_HEIGHT, TAB_UNDERLINE,
 };
 
 use cosmic_text::{Attrs, Color, Family, FontSystem};
@@ -36,7 +37,14 @@ pub struct Theme {
     pub primary_text: Color,
     /// 文字の選択範囲。Aizome に無いので、このアプリで足したトークン（docs/DESIGN.md）。
     pub selection: Color,
+    /// キーボードの入力先になっている入力欄の枠（検索バー）。
+    pub focus: Color,
+    /// エラーの文字（「見つかりません」）。色だけに頼らず、必ず言葉で示す。
+    pub danger: Color,
 }
+
+/// 描かない色（入力先でない欄のカーソル）。
+pub const HIDDEN: Color = Color::rgba(0, 0, 0, 0);
 
 /// 使う書体の名前。どれも入っていなければ `None`（cosmic-text の既定に任せる）。
 pub fn pick_family(fonts: &FontSystem) -> Option<&'static str> {
@@ -124,12 +132,19 @@ mod tests {
                 ("text on surface-hover", theme.text, theme.surface_hover),
                 ("text on selection", theme.text, theme.selection),
                 ("text-muted on bg", theme.text_muted, theme.bg),
+                ("text-muted on surface", theme.text_muted, theme.surface),
                 (
                     "text-muted on surface-hover",
                     theme.text_muted,
                     theme.surface_hover,
                 ),
                 ("primary-text on bg", theme.primary_text, theme.bg),
+                (
+                    "primary-text on surface-hover",
+                    theme.primary_text,
+                    theme.surface_hover,
+                ),
+                ("danger on bg", theme.danger, theme.bg),
             ];
             for (pair, foreground, background) in text_pairs {
                 let ratio = contrast(foreground, background);
@@ -143,6 +158,9 @@ mod tests {
                     theme.text_muted,
                     theme.surface,
                 ),
+                ("field frame on bg", theme.border_strong, theme.bg),
+                ("focused field frame on bg", theme.focus, theme.bg),
+                ("focused field frame on surface", theme.focus, theme.surface),
             ];
             for (cue, foreground, background) in cues {
                 let ratio = contrast(foreground, background);

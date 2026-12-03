@@ -19,6 +19,8 @@ pub struct AppMenu {
     bar: Menu,
     context: Menu,
     wrap: CheckMenuItem,
+    /// 「大文字と小文字を区別する」。
+    case: CheckMenuItem,
     /// アクティブなタブの文字コードと改行の印（`set_format`）。
     encodings: Vec<(Encoding, CheckMenuItem)>,
     eols: Vec<(Eol, CheckMenuItem)>,
@@ -29,12 +31,19 @@ pub struct AppMenu {
 }
 
 impl AppMenu {
-    pub fn new(wrap: bool) -> Self {
+    pub fn new(wrap: bool, case_sensitive: bool) -> Self {
         let wrap_item = CheckMenuItem::with_id(
             Command::ToggleWrap.id(),
             label("右端で折り返す", 'W'),
             true,
             wrap,
+            None,
+        );
+        let case_item = CheckMenuItem::with_id(
+            Command::ToggleCase.id(),
+            label("大文字と小文字を区別する", 'I'),
+            true,
+            case_sensitive,
             None,
         );
 
@@ -116,8 +125,23 @@ impl AppMenu {
         }
 
         let bar_edit_items = edit_items();
-        let edit_refs: Vec<&dyn IsMenuItem> =
+        let mut edit_refs: Vec<&dyn IsMenuItem> =
             bar_edit_items.iter().map(|item| item.as_ref()).collect();
+        // 検索は、メニューバーの「編集」にだけ置く（右クリックのメニューには出さない）。
+        let find_items = [
+            item(Command::Find),
+            item(Command::Replace),
+            item(Command::FindNext),
+            item(Command::FindPrev),
+        ];
+        let (separator, separator2) = (
+            PredefinedMenuItem::separator(),
+            PredefinedMenuItem::separator(),
+        );
+        edit_refs.push(&separator);
+        edit_refs.extend(find_items.iter().map(|item| item as &dyn IsMenuItem));
+        edit_refs.push(&separator2);
+        edit_refs.push(&case_item);
         let edit = Submenu::with_items(label("編集", 'E'), true, &edit_refs)
             .expect("メニューを作れません");
 
@@ -189,6 +213,7 @@ impl AppMenu {
             bar,
             context,
             wrap: wrap_item,
+            case: case_item,
             encodings,
             eols,
             reopen,
@@ -245,6 +270,11 @@ impl AppMenu {
     /// 「右端で折り返す」の印を合わせる。
     pub fn set_wrap(&self, wrap: bool) {
         self.wrap.set_checked(wrap);
+    }
+
+    /// 「大文字と小文字を区別する」の印を合わせる。
+    pub fn set_case_sensitive(&self, case_sensitive: bool) {
+        self.case.set_checked(case_sensitive);
     }
 
     /// アクティブなタブの文字コードと改行に、印を合わせる。`has_file` が偽（無題のタブ）なら、開き直しを使えなくする。
@@ -316,6 +346,11 @@ fn item(command: Command) -> MenuItem {
         Command::Copy => ("コピー", 'C'),
         Command::Paste => ("貼り付け", 'P'),
         Command::SelectAll => ("すべて選択", 'A'),
+        Command::Find => ("検索…", 'F'),
+        Command::Replace => ("置換…", 'H'),
+        Command::FindNext => ("次を検索", 'N'),
+        Command::FindPrev => ("前を検索", 'V'),
+        Command::ToggleCase => ("大文字と小文字を区別する", 'I'),
         Command::ToggleWrap => ("右端で折り返す", 'W'),
         Command::ZoomIn => ("拡大", 'I'),
         Command::ZoomOut => ("縮小", 'O'),
@@ -350,6 +385,14 @@ fn accelerator(command: Command) -> Option<Accelerator> {
         Command::Copy => (CMD_OR_CTRL, Code::KeyC),
         Command::Paste => (CMD_OR_CTRL, Code::KeyV),
         Command::SelectAll => (CMD_OR_CTRL, Code::KeyA),
+        Command::Find => (CMD_OR_CTRL, Code::KeyF),
+        // macOS の Cmd+H は「隠す」。置換は、macOS のアプリの慣習の Cmd+Option+F（D37）。
+        Command::Replace if cfg!(target_os = "macos") => (CMD_OR_CTRL | Modifiers::ALT, Code::KeyF),
+        Command::Replace => (Modifiers::CONTROL, Code::KeyH),
+        Command::FindNext if cfg!(target_os = "macos") => (CMD_OR_CTRL, Code::KeyG),
+        Command::FindNext => (Modifiers::empty(), Code::F3),
+        Command::FindPrev if cfg!(target_os = "macos") => (CMD_OR_CTRL | shift, Code::KeyG),
+        Command::FindPrev => (shift, Code::F3),
         Command::ZoomIn => (CMD_OR_CTRL, Code::Equal),
         Command::ZoomOut => (CMD_OR_CTRL, Code::Minus),
         Command::ZoomReset => (CMD_OR_CTRL, Code::Digit0),

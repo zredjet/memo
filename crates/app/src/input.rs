@@ -6,6 +6,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::App;
 use crate::command;
+use crate::findbar::{Focus, Geometry};
 use crate::layout::{Hover, Layout};
 use crate::scrollbar::Scrollbar;
 
@@ -13,13 +14,22 @@ use crate::scrollbar::Scrollbar;
 const WHEEL_LINES: f32 = 3.0;
 
 /// 続けて押したクリックとみなす、位置のずれの上限（論理ピクセル）。
-const CLICK_SLOP: f32 = 4.0;
+pub(crate) const CLICK_SLOP: f32 = 4.0;
 
 impl App {
     pub(crate) fn on_key(&mut self, event: KeyEvent) {
         let shift = self.modifiers.shift_key();
         if let Some(command) = command::for_key(&event.logical_key, self.modifiers) {
             self.run(command);
+            return;
+        }
+        // Esc で検索バーを閉じる（入力先がどこでも）。
+        if self.find.open && event.logical_key == Key::Named(NamedKey::Escape) {
+            self.close_find();
+            return;
+        }
+        // 検索バーの入力欄の Enter（次へ、置換）と Tab（欄の行き来）。
+        if self.find.focus != Focus::Editor && self.on_field_key(&event.logical_key) {
             return;
         }
         // 割り当てのない Cmd（macOS）/ Ctrl との組み合わせは、文字として入れない。
@@ -39,7 +49,7 @@ impl App {
             _ => None,
         };
         if let Some(motion) = motion {
-            self.with_doc(|doc, fonts, _| doc.move_caret(fonts, motion, shift));
+            self.with_focused(|doc, fonts, _| doc.move_caret(fonts, motion, shift));
             return;
         }
 
@@ -51,7 +61,7 @@ impl App {
             _ => None,
         };
         if let Some(action) = action {
-            self.with_doc(|doc, fonts, now_ms| doc.edit_key(fonts, action, now_ms));
+            self.with_focused(|doc, fonts, now_ms| doc.edit_key(fonts, action, now_ms));
             return;
         }
 
@@ -72,8 +82,17 @@ impl App {
                 Hover::Close(index) => self.close_tab(index),
                 Hover::Tab(index) => self.activate(index),
                 Hover::NewTab => self.new_tab(),
-                Hover::None | Hover::Thumb => {}
+                Hover::None | Hover::Thumb | Hover::Find(_) => {}
             }
+            return;
+        }
+        if layout.find_bar().is_some_and(|bar| bar.contains(x, y)) {
+            if let Some(part) = Geometry::new(&layout).and_then(|geometry| geometry.hit(x, y)) {
+                self.on_find_press(&layout, part);
+            }
+            return;
+        }
+        if layout.status_bar().contains(x, y) {
             return;
         }
 
@@ -89,28 +108,61 @@ impl App {
             .clicks
             .press(now_ms, x, y, layout.px(CLICK_SLOP) as f32);
         let extend = self.modifiers.shift_key();
-        self.dragging = true;
+        self.set_focus(Focus::Editor);
+        self.drag = Some(Focus::Editor);
         self.with_doc(|doc, fonts, _| {
             doc.click(fonts, x as i32 - area.x, y as i32 - area.y, count, extend);
         });
     }
 
+    /// ボタンを押したまま動かした。押した先（本文か、検索バーの入力欄）の選択範囲を伸ばす。
     pub(crate) fn on_drag(&mut self) {
-        let Some(layout) = self.layout() else { return };
-        let area = layout.editor();
-        let (x, y) = self.pointer;
-        self.with_doc(|doc, fonts, _| doc.drag(fonts, x as i32 - area.x, y as i32 - area.y));
+        let (Some(layout), Some(target)) = (self.layout(), self.drag) else {
+            return;
+        };
+        let area = match target {
+            Focus::Editor => layout.editor(),
+            focus => match Geometry::new(&layout).and_then(|geometry| geometry.field(focus)) {
+                Some(field) => Geometry::text_area(&layout, field),
+                None => return,
+            },
+        };
+        let (x, y) = (
+            self.pointer.0 as i32 - area.x,
+            self.pointer.1 as i32 - area.y,
+        );
+        if target == Focus::Editor {
+            self.with_doc(|doc, fonts, _| doc.drag(fonts, x, y));
+        } else {
+            self.with_focused(|doc, fonts, _| doc.drag(fonts, x, y));
+        }
     }
 
-    /// 右クリック。本文の上なら「編集」の項目を出す。選択範囲が無ければ、先にカーソルをその位置へ動かす。
+    /// 右クリック。本文か検索バーの入力欄の上なら「編集」の項目を出し、そこを入力先にする。
+    /// 選択範囲が無ければ、先にカーソルをその位置へ動かす。
     pub(crate) fn on_context_menu(&mut self) {
         let Some(layout) = self.layout() else { return };
         let (x, y) = self.pointer;
-        let area = layout.editor();
-        if !area.contains(x, y) {
-            return;
-        }
-        self.with_doc(|doc, fonts, _| {
+        let field = Geometry::new(&layout).and_then(|geometry| {
+            [Focus::Find, Focus::Replace]
+                .into_iter()
+                .find(|&focus| {
+                    geometry
+                        .field(focus)
+                        .is_some_and(|rect| rect.contains(x, y))
+                })
+                .zip(Some(geometry))
+        });
+        let (focus, area) = match field {
+            Some((focus, geometry)) => match geometry.field(focus) {
+                Some(rect) => (focus, Geometry::text_area(&layout, rect)),
+                None => return,
+            },
+            None if layout.editor().contains(x, y) => (Focus::Editor, layout.editor()),
+            None => return,
+        };
+        self.set_focus(focus);
+        self.with_focused(|doc, fonts, _| {
             if !doc.has_selection() {
                 doc.click(fonts, x as i32 - area.x, y as i32 - area.y, 1, false);
             }

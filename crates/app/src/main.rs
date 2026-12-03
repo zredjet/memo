@@ -7,6 +7,7 @@ mod bench;
 mod command;
 mod doc;
 mod files;
+mod findbar;
 mod input;
 mod layout;
 mod menu;
@@ -14,6 +15,7 @@ mod paint;
 mod render;
 mod saving;
 mod scrollbar;
+mod statusbar;
 mod store;
 mod tab;
 mod tabbar;
@@ -38,6 +40,7 @@ use winit::window::{Window, WindowId};
 
 use command::Command;
 use doc::{Doc, Position};
+use findbar::{FindBar, Focus};
 use layout::{Hover, Layout};
 use scrollbar::Scrollbar;
 use store::Store;
@@ -81,8 +84,8 @@ struct App {
     use_tick: u64,
     modifiers: ModifiersState,
     pointer: (f32, f32),
-    /// 本文の上でボタンを押したまま（ドラッグで選択範囲を伸ばす）。
-    dragging: bool,
+    /// 本文か検索バーの入力欄の上でボタンを押したまま（ドラッグで選択範囲を伸ばす）。押した先。
+    drag: Option<Focus>,
     /// スクロールバーのつまみをつかんでいる。値は、つかんだ位置とつまみの上端との差（物理ピクセル）。
     thumb_grab: Option<i32>,
     /// 右端で折り返すか。すべてのタブで共通。
@@ -92,6 +95,10 @@ struct App {
     /// IME で変換中の文字列。本文には入れず、カーソル位置に重ねて描く。
     preedit: String,
     marks: Marks,
+    /// 検索バー（入力欄、検索の条件、キーボードの入力先）。
+    find: FindBar,
+    /// ステータスバーの文字の整形結果。
+    status: statusbar::StatusBar,
     /// 編集領域での連続したクリックの数え方（ダブルクリック、トリプルクリック）。
     clicks: ClickCounter,
     /// 初めて使うときに作る（`App::clipboard`）。
@@ -136,12 +143,14 @@ impl App {
             modifiers: ModifiersState::empty(),
             // ウィンドウの外。マウスが入ってくるまで、どのタブにも乗っていない扱いにする。
             pointer: (-1.0, -1.0),
-            dragging: false,
+            drag: None,
             thumb_grab: None,
             wrap: true,
             zoom: layout::ZOOM_DEFAULT,
             preedit: String::new(),
             marks: Marks::default(),
+            find: FindBar::new(),
+            status: statusbar::StatusBar::default(),
             clicks: ClickCounter::default(),
             clipboard: None,
             store,
@@ -283,6 +292,7 @@ impl App {
             scale: window.scale_factor() as f32,
             width: size.width as i32,
             height: size.height as i32,
+            find_rows: self.find.rows(),
         })
     }
 
@@ -418,6 +428,8 @@ impl App {
             if let Some(doc) = self.tabs[self.active].doc.as_mut() {
                 doc.drop_layout();
             }
+            // 検索バーの知らせ（見つからない、置換した件数）は、離れるタブのこと。
+            self.find.message = None;
         }
         self.active = index;
         self.mark_used(index);
@@ -440,6 +452,15 @@ impl App {
         let (x, y) = self.pointer;
         let hover = match self.layout() {
             Some(layout) if y < layout.bar_height() as f32 => self.strip(layout).hover(x, y),
+            Some(layout) if layout.find_bar().is_some_and(|bar| bar.contains(x, y)) => {
+                // 入力欄の上では、地の色を変えない。
+                match findbar::Geometry::new(&layout).and_then(|geometry| geometry.hit(x, y)) {
+                    Some(findbar::Part::FindField | findbar::Part::ReplaceField) | None => {
+                        Hover::None
+                    }
+                    Some(part) => Hover::Find(part),
+                }
+            }
             Some(layout) => match self.scrollbar(&layout) {
                 Some(bar) if bar.thumb.contains(x, y) => Hover::Thumb,
                 _ => Hover::None,
@@ -563,8 +584,17 @@ impl App {
         self.request_redraw();
     }
 
+    /// 文字を入れる（キー、IME の確定）。入力先が検索バーの入力欄なら、改行から後ろは入れない。
     fn insert_text(&mut self, text: &str) {
-        self.with_doc(|doc, fonts, now_ms| doc.type_text(fonts, text, now_ms));
+        let text = if self.find.focus == Focus::Editor {
+            text
+        } else {
+            findbar::single_line(text)
+        };
+        if text.is_empty() {
+            return;
+        }
+        self.with_focused(|doc, fonts, now_ms| doc.type_text(fonts, text, now_ms));
     }
 
     fn on_resize(&mut self) {
@@ -572,7 +602,10 @@ impl App {
             tab.label = None;
         }
         self.marks.clear();
+        self.find.clear_labels();
+        self.status.clear();
         self.prepare_active();
+        self.prepare_fields();
         self.request_redraw();
     }
 
@@ -628,7 +661,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         self.theme = theme::for_window(&window);
-        let menu = menu::AppMenu::new(self.wrap);
+        let menu = menu::AppMenu::new(self.wrap, self.find.case_sensitive);
         menu.attach(&window);
         self.menu = Some(menu);
         self.window = Some(window);
@@ -678,7 +711,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.pointer = (position.x as f32, position.y as f32);
                 if self.thumb_grab.is_some() {
                     self.on_thumb_drag();
-                } else if self.dragging {
+                } else if self.drag.is_some() {
                     self.on_drag();
                 } else {
                     self.refresh_hover();
@@ -696,7 +729,7 @@ impl ApplicationHandler<UserEvent> for App {
             } => match state {
                 ElementState::Pressed => self.on_press(),
                 ElementState::Released => {
-                    self.dragging = false;
+                    self.drag = None;
                     if self.thumb_grab.take().is_some() {
                         self.refresh_hover();
                         self.request_redraw();
