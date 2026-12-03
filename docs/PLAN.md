@@ -239,7 +239,8 @@ M4 で残っていること（人が操作して確かめる。結果が出た�
   確定すると、その文字列で本文を探し直す。変換中に Enter を押しても「次へ」にならず、確定だけになる。変換中に Esc を押しても検索バーが閉じない。
 - macOS: キーでの操作（Cmd+F、Cmd+Option+F、Cmd+G、Cmd+Shift+G、F3、検索の欄の Shift+Enter、置換の欄の Cmd+Enter）。
   入力欄での右クリックのメニュー、ドラッグでの選択、コピーと貼り付け。
-- Windows: Ctrl+F、Ctrl+H、F3、Shift+F3、Esc。検索バーの見た目（表示倍率 100% / 150%）。ステータスバーの「CRLF」と「Shift_JIS」の表示。
+- Windows: CI でのビルド、テスト、計測モードの検索は通った（`docs/M4-RESULTS.md`「7」）。実機で、Ctrl+F、Ctrl+H、F3、Shift+F3、Esc。
+  検索バーの見た目（表示倍率 100% / 150%）。ステータスバーの「CRLF」と「Shift_JIS」の表示。
   「編集」メニューを Alt キーで開き、検索の項目の印（F、H、N、V、I）で選べる。
 
 ## M5. 単一インスタンスと OS との統合
