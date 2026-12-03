@@ -59,6 +59,9 @@ pub struct TabRecord {
     /// 読み込み時点の元ファイルの状態。外部変更の検出に使う。
     #[serde(default)]
     pub file_stamp: Option<FileStamp>,
+    /// 読めないバイトを U+FFFD に置き換えて開いた。保存する前に確かめる（M3 で足した。無ければ偽）。
+    #[serde(default)]
+    pub lossy: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +121,7 @@ impl TabRecord {
             cursor_line: 0,
             cursor_index: 0,
             file_stamp: None,
+            lossy: false,
         }
     }
 }
@@ -408,6 +412,7 @@ mod tests {
                         mtime_ms: 1_700_000_000_000,
                         len: 1234,
                     }),
+                    lossy: true,
                 },
                 TabRecord {
                     id: "t2".into(),
@@ -421,6 +426,7 @@ mod tests {
                     cursor_line: 0,
                     cursor_index: 0,
                     file_stamp: None,
+                    lossy: false,
                 },
             ],
             window: Some(WindowRecord {
@@ -460,6 +466,7 @@ mod tests {
             r#""cursor_index":42"#,
             r#""file_stamp":{"mtime_ms":1700000000000,"len":1234}"#,
             r#""view":{"wrap":false,"zoom":125}"#,
+            r#""lossy":true"#,
         ] {
             assert!(json.contains(expected), "{expected} が無い: {json}");
         }

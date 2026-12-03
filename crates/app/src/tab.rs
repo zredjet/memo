@@ -26,10 +26,23 @@ pub struct Tab {
     pub autosave: Autosave,
     /// 最後にアクティブにした順番（大きいほど最近）。手放す本文を選ぶのに使う。
     pub used: u64,
-    /// 文字コード、改行、元のファイルの状態。M3 で使う。今はセッションから読んだものをそのまま書き戻す。
+    /// 保存するときの文字コードと改行（メニューで変えられる。D35）。
     pub encoding: Encoding,
     pub eol: Eol,
+    /// ファイルにある本文の文字コードと改行（読んだとき、保存したとき）。今のものと違えば未保存。
+    pub saved_encoding: Encoding,
+    pub saved_eol: Eol,
+    /// 本文を読むときの文字コード。`None` なら判定する（`memo_core::charset::detect`）。
+    /// 一度読んだら、そのときの文字コードを入れる（手放した本文を読み直すときに、判定し直さない）。
+    pub load_encoding: Option<Encoding>,
+    /// 読んだとき（または外部での変更を確かめたとき）の、元のファイルの更新時刻と大きさ（docs/SPEC.md F9）。
     pub file_stamp: Option<FileStamp>,
+    /// 読めないバイトを U+FFFD に置き換えて開いた。保存する前に確かめる。
+    pub lossy: bool,
+    /// 元のファイルが見つからないことを知らせた。もう一度知らせない。
+    pub missing: bool,
+    /// ほかのアプリでの変更について聞き、このタブの本文を残すと答えた、そのときのファイルの状態。同じ変更についてもう聞かない。
+    pub external_seen: Option<FileStamp>,
     /// バックアップを読めなかったことを知らせた。読めるまで本文を開かない（空で開くと、空のバックアップで上書きしてしまう）。
     pub load_failed: bool,
     /// タブ名の整形結果と、そのときの幅（収まらない名前は途中を「…」にする）。
@@ -52,8 +65,14 @@ impl Tab {
             autosave: Autosave::new(State::Clean),
             used: 0,
             encoding: Encoding::default(),
-            eol: Eol::default(),
+            eol: Eol::native(),
+            saved_encoding: Encoding::default(),
+            saved_eol: Eol::native(),
+            load_encoding: None,
             file_stamp: None,
+            lossy: false,
+            missing: false,
+            external_seen: None,
             load_failed: false,
             label: None,
         }
@@ -78,18 +97,23 @@ impl Tab {
             autosave: Autosave::new(state),
             encoding: record.encoding,
             eol: record.eol,
+            saved_encoding: record.encoding,
+            saved_eol: record.eol,
+            // 前回読んだときの文字コードで読む（文字コードを指定して開き直したものを、判定で戻さない）。
+            load_encoding: Some(record.encoding),
             file_stamp: record.file_stamp,
+            lossy: record.lossy,
             ..Self::new(record.id, title, record.path)
         }
     }
 
     /// 本文の状態から、未保存かどうかを決める。無題のタブは、空でなければ未保存。
-    /// ファイルのタブは、開いた直後の状態（取り消しでたどり着ける）と違えば未保存。
+    /// ファイルのタブは、保存した状態（取り消しでたどり着ける）と違うか、文字コードか改行を変えたら未保存。
     pub fn is_dirty(&self, doc: &Doc) -> bool {
         if self.path.is_none() {
             !doc.is_empty()
         } else {
-            !doc.is_clean()
+            !doc.is_clean() || self.encoding != self.saved_encoding || self.eol != self.saved_eol
         }
     }
 
@@ -119,6 +143,7 @@ impl Tab {
             cursor_line: position.cursor_line,
             cursor_index: position.cursor_index,
             file_stamp: self.file_stamp,
+            lossy: self.lossy,
         }
     }
 }

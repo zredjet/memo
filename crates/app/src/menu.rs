@@ -11,6 +11,7 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
 use memo_core::paths::APP_NAME;
+use memo_core::session::{Encoding, Eol};
 
 use crate::command::Command;
 
@@ -18,6 +19,11 @@ pub struct AppMenu {
     bar: Menu,
     context: Menu,
     wrap: CheckMenuItem,
+    /// アクティブなタブの文字コードと改行の印（`set_format`）。
+    encodings: Vec<(Encoding, CheckMenuItem)>,
+    eols: Vec<(Eol, CheckMenuItem)>,
+    /// 「文字コードを指定して開き直す」。無題のタブでは使えない。
+    reopen: Submenu,
     /// メニューバーが参照している項目。`Menu` が持つが、念のため手元にも置いて、生きている間は解放させない。
     _submenus: Vec<Submenu>,
 }
@@ -32,10 +38,76 @@ impl AppMenu {
             None,
         );
 
+        // 文字コードと改行は、アクティブなタブの保存に使う（D35）。印は `set_format` で合わせる。
+        let encodings: Vec<(Encoding, CheckMenuItem)> = Encoding::ALL
+            .into_iter()
+            .map(|encoding| {
+                let item = CheckMenuItem::with_id(
+                    Command::SetEncoding(encoding).id(),
+                    encoding_name(encoding),
+                    true,
+                    encoding == Encoding::default(),
+                    None,
+                );
+                (encoding, item)
+            })
+            .collect();
+        let eols: Vec<(Eol, CheckMenuItem)> = [Eol::Lf, Eol::Crlf]
+            .into_iter()
+            .map(|eol| {
+                let item = CheckMenuItem::with_id(
+                    Command::SetEol(eol).id(),
+                    eol_name(eol),
+                    true,
+                    eol == Eol::native(),
+                    None,
+                );
+                (eol, item)
+            })
+            .collect();
+        let encoding_refs: Vec<&dyn IsMenuItem> = encodings
+            .iter()
+            .map(|(_, item)| item as &dyn IsMenuItem)
+            .collect();
+        let encoding_menu = Submenu::with_items(label("文字コード", 'E'), true, &encoding_refs)
+            .expect("メニューを作れません");
+        let eol_refs: Vec<&dyn IsMenuItem> = eols
+            .iter()
+            .map(|(_, item)| item as &dyn IsMenuItem)
+            .collect();
+        let eol_menu = Submenu::with_items(label("改行コード", 'L'), true, &eol_refs)
+            .expect("メニューを作れません");
+        let reopen_items: Vec<MenuItem> = Encoding::ALL
+            .into_iter()
+            .map(|encoding| item(Command::Reopen(encoding)))
+            .collect();
+        let reopen_refs: Vec<&dyn IsMenuItem> = reopen_items
+            .iter()
+            .map(|item| item as &dyn IsMenuItem)
+            .collect();
+        let reopen = Submenu::with_items(
+            label("文字コードを指定して開き直す", 'R'),
+            false,
+            &reopen_refs,
+        )
+        .expect("メニューを作れません");
+
         let file = Submenu::with_items(
             label("ファイル", 'F'),
             true,
-            &[&item(Command::NewTab), &item(Command::CloseTab)],
+            &[
+                &item(Command::NewTab),
+                &item(Command::Open),
+                &PredefinedMenuItem::separator(),
+                &item(Command::Save),
+                &item(Command::SaveAs),
+                &PredefinedMenuItem::separator(),
+                &encoding_menu,
+                &eol_menu,
+                &reopen,
+                &PredefinedMenuItem::separator(),
+                &item(Command::CloseTab),
+            ],
         )
         .expect("メニューを作れません");
         // Windows の終了は「ファイル」の最後に置く（macOS はアプリのメニュー）。
@@ -112,10 +184,14 @@ impl AppMenu {
             context_items.iter().map(|item| item.as_ref()).collect();
         let _ = context.append_items(&context_refs);
 
+        submenus.extend([encoding_menu, eol_menu, reopen.clone()]);
         Self {
             bar,
             context,
             wrap: wrap_item,
+            encodings,
+            eols,
+            reopen,
             _submenus: submenus,
         }
     }
@@ -170,6 +246,17 @@ impl AppMenu {
     pub fn set_wrap(&self, wrap: bool) {
         self.wrap.set_checked(wrap);
     }
+
+    /// アクティブなタブの文字コードと改行に、印を合わせる。`has_file` が偽（無題のタブ）なら、開き直しを使えなくする。
+    pub fn set_format(&self, encoding: Encoding, eol: Eol, has_file: bool) {
+        for (candidate, item) in &self.encodings {
+            item.set_checked(*candidate == encoding);
+        }
+        for (candidate, item) in &self.eols {
+            item.set_checked(*candidate == eol);
+        }
+        self.reopen.set_enabled(has_file);
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -207,6 +294,13 @@ fn item(command: Command) -> MenuItem {
     let quit = format!("{APP_NAME} を終了");
     let (text, key) = match command {
         Command::NewTab => ("新しいタブ", 'T'),
+        Command::Open => ("開く…", 'O'),
+        Command::Save => ("保存", 'S'),
+        Command::SaveAs => ("名前を付けて保存…", 'A'),
+        Command::SetEncoding(encoding) | Command::Reopen(encoding) => {
+            (encoding_name(encoding), ' ')
+        }
+        Command::SetEol(eol) => (eol_name(eol), ' '),
         Command::CloseTab => ("タブを閉じる", 'C'),
         Command::Quit => (
             if cfg!(target_os = "macos") {
@@ -229,7 +323,13 @@ fn item(command: Command) -> MenuItem {
         Command::NextTab => ("次のタブ", 'N'),
         Command::PrevTab => ("前のタブ", 'P'),
     };
-    MenuItem::with_id(command.id(), label(text, key), true, accelerator(command))
+    // 文字コードと改行の名前には、Alt キーの印を付けない（同じ文字が多い）。
+    let text = if key == ' ' {
+        text.to_owned()
+    } else {
+        label(text, key)
+    };
+    MenuItem::with_id(command.id(), text, true, accelerator(command))
 }
 
 /// 項目に表示するショートカット（docs/SPEC.md「ショートカット」）。
@@ -237,6 +337,9 @@ fn accelerator(command: Command) -> Option<Accelerator> {
     let shift = Modifiers::SHIFT;
     let (modifiers, code) = match command {
         Command::NewTab => (CMD_OR_CTRL, Code::KeyN),
+        Command::Open => (CMD_OR_CTRL, Code::KeyO),
+        Command::Save => (CMD_OR_CTRL, Code::KeyS),
+        Command::SaveAs => (CMD_OR_CTRL | shift, Code::KeyS),
         Command::CloseTab => (CMD_OR_CTRL, Code::KeyW),
         // Windows の終了は Alt+F4（OS が受け持つ）。
         Command::Quit if cfg!(target_os = "macos") => (CMD_OR_CTRL, Code::KeyQ),
@@ -257,4 +360,24 @@ fn accelerator(command: Command) -> Option<Accelerator> {
         _ => return None,
     };
     Some(Accelerator::new(modifiers, code))
+}
+
+/// 文字コードの表示名（メニューと知らせ）。
+pub fn encoding_name(encoding: Encoding) -> &'static str {
+    match encoding {
+        Encoding::Utf8 => "UTF-8",
+        Encoding::Utf8Bom => "UTF-8（BOM 付き）",
+        Encoding::Utf16Le => "UTF-16 LE",
+        Encoding::Utf16Be => "UTF-16 BE",
+        Encoding::ShiftJis => "Shift_JIS",
+        Encoding::EucJp => "EUC-JP",
+    }
+}
+
+/// 改行の表示名。
+pub fn eol_name(eol: Eol) -> &'static str {
+    match eol {
+        Eol::Lf => "LF",
+        Eol::Crlf => "CRLF",
+    }
 }

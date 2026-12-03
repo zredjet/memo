@@ -6,6 +6,7 @@
 mod bench;
 mod command;
 mod doc;
+mod files;
 mod input;
 mod layout;
 mod menu;
@@ -27,7 +28,7 @@ use cosmic_text::{Attrs, FontSystem, SwashCache};
 use memo_core::instance::{self, Instance};
 use memo_core::paths::APP_NAME;
 use memo_core::select::ClickCounter;
-use memo_core::session::{SessionDir, Source, WindowRecord};
+use memo_core::session::{Encoding, SessionDir, Source, WindowRecord};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
@@ -99,7 +100,7 @@ struct App {
     store: Option<Store>,
     /// 最大化していないときのウィンドウの位置と大きさ。起動時はセッションから読んだもの。
     window_geometry: Option<WindowRecord>,
-    /// ウィンドウを出した後で知らせること（起動時の復元で見つけた問題）。
+    /// 描き終えた後で知らせること（起動時の復元で見つけた問題、本文を読んだときの文字コードの問題）。`about_to_wait` で出す。
     notices: Vec<String>,
     /// 「終了」を選んだ。イベントを 1 つ処理し終えたら、書き込んでからイベントループを止める。
     quit_requested: bool,
@@ -234,6 +235,9 @@ impl App {
                 last = Some(index);
                 continue;
             }
+            if !self.confirm_large(&path) {
+                continue;
+            }
             let id = self.new_id();
             self.tabs.push(Tab::new(id, file_title(&path), Some(path)));
             last = Some(self.tabs.len() - 1);
@@ -306,22 +310,61 @@ impl App {
             doc.set_view(&mut self.fonts, metrics, area, wrap);
             return;
         }
+        // 読んだ後に知らせること（文字コードの判定に自信が無い、読めないバイトがあった、読めなかった）。
+        let mut notice = None;
         let lines = match &tab.source {
-            Source::File(path) => {
-                // 検証用: UTF-8 として読む。文字コード判定と、読めないときの表示は M3。
-                match read_file(path, &self.attrs) {
-                    Ok(lines) => lines,
-                    Err(error) => {
-                        eprintln!("{}: {error}", path.display());
-                        doc::empty_lines(&self.attrs)
+            Source::File(path) => match files::open_text(path, &self.attrs, tab.load_encoding) {
+                Ok(opened) => {
+                    notice = App::notice_for(&tab.title, &opened);
+                    tab.encoding = opened.encoding;
+                    tab.saved_encoding = opened.encoding;
+                    tab.load_encoding = Some(opened.encoding);
+                    // 改行の無いファイルは、今の設定（新しいファイルなら OS の標準）のまま。
+                    if let Some(eol) = opened.eol {
+                        tab.eol = eol;
                     }
+                    tab.saved_eol = tab.eol;
+                    tab.lossy = opened.lossy;
+                    tab.file_stamp = Some(opened.stamp);
+                    opened.lines
                 }
-            }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    // まだ無いファイル（引数で新しい名前を渡した）は、空の本文で開く。保存すると作る。
+                    // 前に読んだファイルが消えていたら、そのことを知らせる（docs/SPEC.md F9）。
+                    if tab.file_stamp.is_some() && !tab.missing {
+                        tab.missing = true;
+                        notice = Some(format!(
+                            "「{}」のファイルが見つかりません（移動したか、消されたようです）。\n{}",
+                            tab.title,
+                            path.display()
+                        ));
+                    }
+                    tab.file_stamp = None;
+                    doc::empty_lines(&self.attrs)
+                }
+                Err(error) => {
+                    // 空の本文で開くと、保存したときにファイルを空で上書きしてしまう。開かずに知らせる。
+                    eprintln!("{}: {error}", path.display());
+                    if !tab.load_failed {
+                        tab.load_failed = true;
+                        let message = format!(
+                            "「{}」を読めません。\n{}\n{error}",
+                            tab.title,
+                            path.display()
+                        );
+                        self.alert(&message);
+                    }
+                    return;
+                }
+            },
             Source::Backup => {
                 let Some(store) = &self.store else { return };
                 let path = store.dir.backup_file(&tab.id);
-                match read_file(&path, &self.attrs) {
-                    Ok(lines) => lines,
+                // バックアップは、いつも UTF-8（このアプリが書いたもの）。
+                let read = std::fs::File::open(&path)
+                    .and_then(|file| doc::read_lines(file, &self.attrs, Encoding::Utf8));
+                match read {
+                    Ok((lines, _)) => lines,
                     Err(error) => {
                         // 空の本文で開くと、次の自動保存でバックアップを空で上書きしてしまう。開かずに知らせる。
                         eprintln!("{}: {error}", path.display());
@@ -349,10 +392,18 @@ impl App {
             position.scroll_offset *= layout.scale;
             doc.set_position(&mut self.fonts, position);
         }
+        if tab.missing {
+            // 元のファイルが無い。本文はこのタブにしか無いので、未保存として扱う（バックアップへ書く）。
+            doc.forget_clean();
+        }
         tab.dirty = tab.is_dirty(&doc);
         tab.label = None;
         tab.load_failed = false;
         tab.doc = Some(doc);
+        if let Some(notice) = notice {
+            // 本文を描いてから知らせる（`about_to_wait`）。起動直後に、何も描いていないウィンドウの上に出さない。
+            self.notices.push(notice);
+        }
     }
 
     fn activate(&mut self, index: usize) {
@@ -376,8 +427,10 @@ impl App {
             self.tab_scroll = self.strip(layout).scroll_to_show(index);
         }
         self.prepare_active();
+        self.check_external();
         self.enforce_text_limit();
         self.save_session();
+        self.sync_menu();
         self.refresh_hover();
         self.request_redraw();
     }
@@ -409,7 +462,7 @@ impl App {
         if index >= self.tabs.len() {
             return;
         }
-        if self.tabs[index].dirty && !self.confirm_discard(index) {
+        if self.tabs[index].dirty && !self.confirm_close(index) {
             return;
         }
         let closed = self.tabs.remove(index);
@@ -429,28 +482,36 @@ impl App {
         self.send(store::Job::RemoveBackup(closed.id));
     }
 
-    /// 未保存の変更があるタブを閉じてよいか、ユーザーに確かめる。
-    /// ファイルへの保存（M3）がまだ無いので、「閉じる」と「キャンセル」の 2 つ。M3 で「保存」を足す。
-    fn confirm_discard(&self, index: usize) -> bool {
-        let title = &self.tabs[index].title;
-        let close = "閉じる".to_owned();
+    /// 未保存の変更があるタブを閉じる前に、保存するかを聞く（docs/SPEC.md F4、D32）。閉じてよければ真。
+    /// 閉じるタブが見えるように、先にそのタブをアクティブにする（保存はアクティブなタブに対して行う）。
+    fn confirm_close(&mut self, index: usize) -> bool {
+        if index != self.active {
+            self.activate(index);
+        }
+        // 聞く前に、閉じるタブを描く。
+        self.redraw();
+        let title = self.tabs[index].title.clone();
+        let (save, discard) = ("保存".to_owned(), "保存しない".to_owned());
         let mut dialog = rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Warning)
             .set_title(APP_NAME)
             .set_description(format!(
-                "「{title}」には、ファイルに保存していない変更があります。\nタブを閉じると、この変更は失われます。"
+                "「{title}」への変更を保存しますか？\n保存しないと、変更は失われます。"
             ))
-            .set_buttons(rfd::MessageButtons::OkCancelCustom(
-                close.clone(),
+            .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
+                save.clone(),
+                discard.clone(),
                 "キャンセル".to_owned(),
             ));
         if let Some(window) = &self.window {
             dialog = dialog.set_parent(window.as_ref());
         }
-        // Windows（MessageBoxW）では、ボタンの名前を変えられず「OK」が返る。
+        // Windows（MessageBoxW）では、ボタンの名前を変えられず「はい」「いいえ」「キャンセル」になる。
         match dialog.show() {
-            rfd::MessageDialogResult::Ok => true,
-            rfd::MessageDialogResult::Custom(label) => label == close,
+            rfd::MessageDialogResult::Yes => self.save_active(false),
+            rfd::MessageDialogResult::No => true,
+            rfd::MessageDialogResult::Custom(label) if label == save => self.save_active(false),
+            rfd::MessageDialogResult::Custom(label) => label == discard,
             _ => false,
         }
     }
@@ -572,12 +633,10 @@ impl ApplicationHandler<UserEvent> for App {
         self.menu = Some(menu);
         self.window = Some(window);
         self.prepare_active();
+        self.sync_menu();
         // 戻したタブ、新しく付けた ID、引数で開いたファイルを、すぐに session.json へ書く。
         self.save_session();
         self.request_redraw();
-        for notice in std::mem::take(&mut self.notices) {
-            self.alert(&notice);
-        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -585,6 +644,14 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CloseRequested => self.shutdown(event_loop),
             // ほかのアプリへ移った。未保存の編集をすぐに書く（docs/SPEC.md F3）。
             WindowEvent::Focused(false) => self.flush(None),
+            // 戻ってきた。ほかのアプリでファイルが変えられていないかを確かめる（docs/SPEC.md F9）。
+            WindowEvent::Focused(true) => self.check_external(),
+            // ウィンドウへのドラッグ＆ドロップ（docs/SPEC.md F2）。複数のファイルは 1 つずつ届く。
+            WindowEvent::DroppedFile(path) => {
+                if let Some(index) = self.open_paths(vec![path]) {
+                    self.activate(index);
+                }
+            }
             WindowEvent::RedrawRequested => {
                 self.redraw();
                 #[cfg(feature = "bench")]
@@ -675,6 +742,10 @@ impl ApplicationHandler<UserEvent> for App {
         if self.shut_down {
             return;
         }
+        // 知らせることがあれば、描き終えたここで出す（起動時の復元、本文を読んだとき）。
+        for notice in std::mem::take(&mut self.notices) {
+            self.alert(&notice);
+        }
         self.write_due_backups();
         self.schedule(event_loop);
     }
@@ -745,19 +816,10 @@ impl App {
 }
 
 /// タブに出すファイルの名前。
-fn file_title(path: &Path) -> String {
+pub(crate) fn file_title(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
-}
-
-fn read_file(path: &Path, attrs: &Attrs) -> std::io::Result<doc::Lines> {
-    let file = std::fs::File::open(path)?;
-    let (lines, summary) = doc::read_lines(std::io::BufReader::new(file), attrs)?;
-    if summary.replaced_invalid {
-        eprintln!("{}: UTF-8 として読めないバイトを置き換えた", path.display());
-    }
-    Ok(lines)
 }
 
 thread_local! {
@@ -817,7 +879,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    // 開発用: `MEMO_BACKGROUND=1` を付けて起動すると、起動したときに前に出ない（ほかのアプリで作業している人の入力を奪わずに、
+    // 画面操作の道具で確かめるため）。macOS だけ（winit の起動時の前面化を切る。Windows には同じ指定が無い）。
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("MEMO_BACKGROUND").is_some() {
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        builder.with_activate_ignoring_other_apps(false);
+    }
+    let event_loop = builder.build()?;
     // メニューの項目は、muda が OS から受け取ってここへ渡す。イベントループへ送り、App::user_event で処理する。
     let proxy = event_loop.create_proxy();
     muda::MenuEvent::set_event_handler(Some(move |event: muda::MenuEvent| {

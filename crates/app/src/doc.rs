@@ -4,14 +4,17 @@
 //! 見えなくなった行の結果は捨てる。本文全体を整形しない。
 //! 読み込みでも本文全体を 1 つの文字列にしない。ファイルから 1 行ずつ `BufferLine` を作る。
 
-use std::io::{self, BufRead, Seek, Write};
+use std::io::{self, Read, Seek, Write};
+use std::path::Path;
 
 use cosmic_text::{
     Action, Affinity, Attrs, AttrsList, Buffer, BufferLine, Change, Color, Cursor, Edit, Editor,
     FontSystem, LineEnding, Metrics, Motion, Scroll, Selection, Shaping, SwashCache, Wrap,
 };
+use memo_core::charset::{self, SaveError};
 use memo_core::history::{self, History, Kind, Pos};
 use memo_core::select;
+use memo_core::session::{Encoding, Eol, FileStamp};
 use memo_core::textfile::{self, LineEnd, ReadSummary};
 
 use crate::paint::{Canvas, Rect};
@@ -30,19 +33,21 @@ pub fn empty_lines(attrs: &Attrs) -> Lines {
     )]
 }
 
-/// UTF-8 のテキストを読み、行の配列にする。
+/// `encoding` のテキストを読み、行の配列にする（変換は `memo_core::charset`。全文を 1 つの文字列にしない）。
 ///
 /// 先に行数を数えて配列をちょうどの大きさで確保し、それから 1 行ずつ読む。`set_text` に全文を渡すと、
 /// 全文の文字列と、伸ばすたびに作り直される行の配列が、解放後もメモリに残る（docs/M0-RESULTS.md）。
-pub fn read_lines<R: BufRead + Seek>(
+pub fn read_lines<R: Read + Seek>(
     mut reader: R,
     attrs: &Attrs,
+    encoding: Encoding,
 ) -> io::Result<(Lines, ReadSummary)> {
-    let count = textfile::count_lines(&mut reader)?;
+    reader.rewind()?;
+    let count = charset::count_lines(&mut reader, encoding)?;
     reader.rewind()?;
     let attrs = AttrsList::new(attrs);
     let mut lines = Vec::with_capacity(count);
-    let summary = textfile::read_utf8_lines(reader, |text, end| {
+    let summary = charset::read_lines(reader, encoding, |text, end| {
         let ending = match end {
             LineEnd::Lf => LineEnding::Lf,
             LineEnd::CrLf => LineEnding::CrLf,
@@ -312,6 +317,11 @@ impl Doc {
         self.history.is_clean()
     }
 
+    /// 今の本文を、保存した状態とする（保存の後）。
+    pub fn mark_clean(&mut self) {
+        self.history.mark_clean();
+    }
+
     /// 開いた直後の状態を「元のファイルとは違う」ものにする。バックアップから戻した本文に使う
     /// （取り消しを重ねても、元のファイルと同じ状態にはたどり着かない）。
     pub fn forget_clean(&mut self) {
@@ -356,6 +366,34 @@ impl Doc {
                     };
                     (line.text(), end)
                 }),
+            )
+        })
+    }
+
+    /// `encoding` で表せない最初の文字（行の番号と文字）。
+    pub fn unencodable(&self, encoding: Encoding) -> Option<(usize, char)> {
+        self.editor.with_buffer(|buffer| {
+            charset::find_unencodable(buffer.lines.iter().map(|line| line.text()), encoding)
+        })
+    }
+
+    /// ユーザーのファイルに保存する（その場で上書き。`memo_core::charset::save`、D34）。改行はすべて `eol` にする。
+    pub fn save(&self, path: &Path, encoding: Encoding, eol: Eol) -> Result<FileStamp, SaveError> {
+        self.editor.with_buffer(|buffer| {
+            charset::save(
+                path,
+                || {
+                    buffer.lines.iter().map(|line| {
+                        let end = if line.ending() == LineEnding::None {
+                            LineEnd::None
+                        } else {
+                            LineEnd::Lf
+                        };
+                        (line.text(), end)
+                    })
+                },
+                encoding,
+                eol,
             )
         })
     }
@@ -570,7 +608,8 @@ mod tests {
     }
 
     fn doc(fonts: &mut FontSystem, text: &str) -> Doc {
-        let (lines, _) = read_lines(std::io::Cursor::new(text), &Attrs::new()).unwrap();
+        let (lines, _) =
+            read_lines(std::io::Cursor::new(text), &Attrs::new(), Encoding::Utf8).unwrap();
         Doc::new(
             fonts,
             lines,
@@ -771,7 +810,8 @@ mod tests {
             "\u{feff}BOM 付き\n二行目",
         ];
         for input in inputs {
-            let (lines, summary) = read_lines(std::io::Cursor::new(input), &attrs).unwrap();
+            let (lines, summary) =
+                read_lines(std::io::Cursor::new(input), &attrs, Encoding::Utf8).unwrap();
             let mut buffer = Buffer::new_empty(Metrics::new(14.0, 20.0));
             buffer.set_text(input, &attrs, Shaping::Advanced, None);
             let ours: Vec<_> = lines.iter().map(|l| (l.text(), l.ending())).collect();

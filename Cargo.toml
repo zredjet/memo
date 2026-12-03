@@ -28,6 +28,10 @@ directories = "6"
 rfd = { version = "0.18", default-features = false }
 # Windows の名前付きパイプ（二重起動の受け渡し、docs/DECISIONS.md D28）。依存の木にすでにある版に合わせる。
 windows-sys = "0.61"
+# 文字コードの変換（docs/DECISIONS.md D10）。Shift_JIS、EUC-JP、UTF-16 の読み込みと、Shift_JIS、EUC-JP の書き出し。
+encoding_rs = "0.8"
+# 文字コードの推定（docs/DECISIONS.md D10）。BOM が無く UTF-8 でもないときだけ使う。
+chardetng = { version = "1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

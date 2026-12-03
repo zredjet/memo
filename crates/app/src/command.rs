@@ -1,5 +1,6 @@
 //! メニューとショートカットから呼ぶ操作。キーの組み合わせとメニューの項目は、どちらもここの `Command` に行き着く。
 
+use memo_core::session::{Encoding, Eol};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::App;
@@ -8,9 +9,18 @@ use crate::layout;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     NewTab,
+    Open,
+    Save,
+    SaveAs,
     CloseTab,
     NextTab,
     PrevTab,
+    /// アクティブなタブを保存するときの文字コード（D35）。
+    SetEncoding(Encoding),
+    /// アクティブなタブを保存するときの改行。
+    SetEol(Eol),
+    /// アクティブなタブのファイルを、文字コードを指定して読み直す。
+    Reopen(Encoding),
     Undo,
     Redo,
     Cut,
@@ -25,28 +35,41 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 15] = [
-        Command::NewTab,
-        Command::CloseTab,
-        Command::NextTab,
-        Command::PrevTab,
-        Command::Undo,
-        Command::Redo,
-        Command::Cut,
-        Command::Copy,
-        Command::Paste,
-        Command::SelectAll,
-        Command::ToggleWrap,
-        Command::ZoomIn,
-        Command::ZoomOut,
-        Command::ZoomReset,
-        Command::Quit,
-    ];
+    /// すべての操作（メニューの項目の ID を引くため）。
+    pub fn all() -> Vec<Command> {
+        let mut all = vec![
+            Command::NewTab,
+            Command::Open,
+            Command::Save,
+            Command::SaveAs,
+            Command::CloseTab,
+            Command::NextTab,
+            Command::PrevTab,
+            Command::Undo,
+            Command::Redo,
+            Command::Cut,
+            Command::Copy,
+            Command::Paste,
+            Command::SelectAll,
+            Command::ToggleWrap,
+            Command::ZoomIn,
+            Command::ZoomOut,
+            Command::ZoomReset,
+            Command::Quit,
+        ];
+        all.extend(Encoding::ALL.map(Command::SetEncoding));
+        all.extend([Eol::Lf, Eol::Crlf].map(Command::SetEol));
+        all.extend(Encoding::ALL.map(Command::Reopen));
+        all
+    }
 
     /// メニューの項目の ID。
-    pub fn id(self) -> &'static str {
-        match self {
+    pub fn id(self) -> String {
+        let fixed = match self {
             Command::NewTab => "new-tab",
+            Command::Open => "open",
+            Command::Save => "save",
+            Command::SaveAs => "save-as",
             Command::CloseTab => "close-tab",
             Command::NextTab => "next-tab",
             Command::PrevTab => "prev-tab",
@@ -61,11 +84,31 @@ impl Command {
             Command::ZoomOut => "zoom-out",
             Command::ZoomReset => "zoom-reset",
             Command::Quit => "quit",
-        }
+            Command::SetEncoding(encoding) => {
+                return format!("encoding-{}", encoding_key(encoding));
+            }
+            Command::Reopen(encoding) => return format!("reopen-{}", encoding_key(encoding)),
+            Command::SetEol(Eol::Lf) => "eol-lf",
+            Command::SetEol(Eol::Crlf) => "eol-crlf",
+        };
+        fixed.to_owned()
     }
 
     pub fn from_id(id: &str) -> Option<Command> {
-        Command::ALL.into_iter().find(|command| command.id() == id)
+        Command::all()
+            .into_iter()
+            .find(|command| command.id() == id)
+    }
+}
+
+fn encoding_key(encoding: Encoding) -> &'static str {
+    match encoding {
+        Encoding::Utf8 => "utf8",
+        Encoding::Utf8Bom => "utf8-bom",
+        Encoding::Utf16Le => "utf16le",
+        Encoding::Utf16Be => "utf16be",
+        Encoding::ShiftJis => "shift-jis",
+        Encoding::EucJp => "euc-jp",
     }
 }
 
@@ -98,6 +141,14 @@ pub fn for_key(key: &Key, modifiers: ModifiersState) -> Option<Command> {
     let is = |name: &str| text.eq_ignore_ascii_case(name);
     let command = if is("n") && !shift {
         Command::NewTab
+    } else if is("o") && !shift {
+        Command::Open
+    } else if is("s") {
+        if shift {
+            Command::SaveAs
+        } else {
+            Command::Save
+        }
     } else if is("w") && !shift {
         Command::CloseTab
     } else if is("a") && !shift {
@@ -130,6 +181,16 @@ impl App {
     pub(crate) fn run(&mut self, command: Command) {
         match command {
             Command::NewTab => self.new_tab(),
+            Command::Open => self.open_dialog(),
+            Command::Save => {
+                self.save_active(false);
+            }
+            Command::SaveAs => {
+                self.save_active(true);
+            }
+            Command::SetEncoding(encoding) => self.set_format(Some(encoding), None),
+            Command::SetEol(eol) => self.set_format(None, Some(eol)),
+            Command::Reopen(encoding) => self.reopen(encoding),
             Command::CloseTab => self.close_tab(self.active),
             Command::NextTab | Command::PrevTab => {
                 let count = self.tabs.len();
@@ -244,13 +305,14 @@ mod tests {
 
     #[test]
     fn menu_ids_are_unique_and_map_back() {
-        for command in Command::ALL {
-            assert_eq!(Command::from_id(command.id()), Some(command));
+        let all = Command::all();
+        for command in &all {
+            assert_eq!(Command::from_id(&command.id()), Some(*command));
         }
-        let mut ids: Vec<_> = Command::ALL.iter().map(|command| command.id()).collect();
+        let mut ids: Vec<_> = all.iter().map(|command| command.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), Command::ALL.len());
+        assert_eq!(ids.len(), all.len());
     }
 
     #[test]
@@ -267,6 +329,12 @@ mod tests {
             Some(Command::Redo)
         );
         assert_eq!(for_key(&key("v"), command), Some(Command::Paste));
+        assert_eq!(for_key(&key("o"), command), Some(Command::Open));
+        assert_eq!(for_key(&key("s"), command), Some(Command::Save));
+        assert_eq!(
+            for_key(&key("S"), command | ModifiersState::SHIFT),
+            Some(Command::SaveAs)
+        );
         assert_eq!(
             for_key(&key("+"), command | ModifiersState::SHIFT),
             Some(Command::ZoomIn)

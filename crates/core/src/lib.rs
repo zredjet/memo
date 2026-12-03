@@ -2,6 +2,7 @@
 
 pub mod atomic;
 pub mod autosave;
+pub mod charset;
 pub mod history;
 pub mod instance;
 pub mod paths;

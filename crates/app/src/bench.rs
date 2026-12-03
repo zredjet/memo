@@ -5,6 +5,7 @@
 //! - `key_ms`: 1 文字入力して全面を描き直すまで
 //! - `page_ms`: PageDown で 1 画面進めて全面を描き直すまで（新しい行の整形を含む）
 //! - `tab_switch_ms`: 開いたファイルのタブと空のタブを切り替えて全面を描き直すまで
+//! - `open_ms`: アクティブなタブのファイルを読み直すまで（文字コードの判定と変換、行の配列を作るまで。描画は含まない）
 //! - `flush_ms`: 1 文字入力した直後に、待たずにバックアップを書き切るまで（一時ファイルへ書き、fsync して置き換え、
 //!   session.json も書く）。タブを切り替える直前やウィンドウが非アクティブになったときに、UI が待つ時間
 //!
@@ -81,6 +82,14 @@ pub fn run(app: &mut App, keys: usize) {
     app.redraw();
     let redraw = start.elapsed();
 
+    let path = app.tabs.get(app.active).and_then(|tab| tab.path.clone());
+    let open = path.map(|path| {
+        sample(keys.min(5), || {
+            let opened = crate::files::open_text(&path, &app.attrs, None).expect("読めない");
+            drop(opened);
+        })
+    });
+
     let key = sample(keys, || {
         app.insert_text("a");
         app.redraw();
@@ -117,6 +126,15 @@ pub fn run(app: &mut App, keys: usize) {
     report("page_ms", &page);
     report("tab_switch_ms", &switch);
     report("flush_ms", &flush);
+    if let Some(open) = &open {
+        report("open_ms", open);
+    }
+    if let Some(tab) = app.tabs.get(app.active) {
+        eprintln!(
+            "bench: encoding={:?} eol={:?} lossy={}",
+            tab.saved_encoding, tab.saved_eol, tab.lossy
+        );
+    }
 }
 
 fn sample(count: usize, mut operation: impl FnMut()) -> Vec<Duration> {

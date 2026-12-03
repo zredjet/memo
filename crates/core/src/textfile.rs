@@ -1,7 +1,7 @@
-//! テキストファイルの読み込み。
+//! テキストを行に分ける読み込みと、行を順に書き出す書き込み（UTF-8）。
 //!
 //! 本文全体を 1 つのバッファに読み込まず、1 行ずつ呼び出し側へ渡す（docs/ARCHITECTURE.md「メモリ設計のルール」5）。
-//! 今は UTF-8 だけを扱う。文字コードの判定と変換は M3 でここに足す。
+//! ほかの文字コードは `crate::charset` が、読みながら UTF-8 にしてからここへ通す。
 //!
 //! 行の分け方は cosmic-text の `Buffer::set_text` と同じにする。改行は LF、CRLF、CR、LFCR の 4 種類で、
 //! 最後の行は必ず「改行なし」になる（本文が改行で終わるときは、最後に空の行が付く）。
@@ -41,6 +41,29 @@ pub struct ReadSummary {
     pub lines: usize,
     /// UTF-8 として不正なバイトを U+FFFD に置き換えたか。
     pub replaced_invalid: bool,
+    /// 改行の種類ごとの数。保存するときの改行を決めるのに使う（`charset::dominant_eol`）。
+    pub endings: Endings,
+}
+
+/// 改行の種類ごとの数。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Endings {
+    pub lf: usize,
+    pub crlf: usize,
+    pub cr: usize,
+    pub lfcr: usize,
+}
+
+impl Endings {
+    fn add(&mut self, end: LineEnd) {
+        match end {
+            LineEnd::Lf => self.lf += 1,
+            LineEnd::CrLf => self.crlf += 1,
+            LineEnd::Cr => self.cr += 1,
+            LineEnd::LfCr => self.lfcr += 1,
+            LineEnd::None => {}
+        }
+    }
 }
 
 /// `read_utf8_lines` が渡す行の数を数える。読む前に行の配列をちょうどの大きさで確保するために使う
@@ -59,17 +82,20 @@ pub fn read_utf8_lines<R: BufRead>(
 ) -> io::Result<ReadSummary> {
     let mut lines = 0;
     let mut replaced_invalid = false;
+    let mut endings = Endings::default();
     // 改行のバイト（0x0A、0x0D）は UTF-8 の複数バイト文字の途中に現れないので、行ごとに変換してよい。
     let bytes = split_lines(reader, |line, end| {
         let text = String::from_utf8_lossy(line);
         replaced_invalid |= matches!(text, std::borrow::Cow::Owned(_));
         on_line(&text, end);
+        endings.add(end);
         lines += 1;
     })?;
     Ok(ReadSummary {
         bytes,
         lines,
         replaced_invalid,
+        endings,
     })
 }
 
@@ -291,8 +317,23 @@ mod tests {
 
     #[test]
     fn keeps_a_utf8_bom() {
-        // BOM の扱い（取り除いて記録する）は M3 で文字コードの判定と一緒に決める。今は文字として残す。
+        // ここは UTF-8 をそのまま行に分けるだけで、BOM も文字として残す。
+        // ファイルの先頭の BOM は `charset` が取り除き、文字コードとして覚える（`Encoding::Utf8Bom`）。
         let (lines, _) = read(b"\xef\xbb\xbfabc", 8192);
         assert_eq!(lines, [("\u{feff}abc".to_string(), LineEnd::None)]);
+    }
+
+    #[test]
+    fn counts_each_kind_of_line_ending() {
+        let (_, summary) = read(b"a\nb\r\nc\r\nd\re\n\rf", 8192);
+        assert_eq!(
+            summary.endings,
+            Endings {
+                lf: 1,
+                crlf: 2,
+                cr: 1,
+                lfcr: 1
+            }
+        );
     }
 }
