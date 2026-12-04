@@ -9,9 +9,9 @@
 | 配布形態（Q5・Q8） | ユーザーが決めた（D41）。macOS 13 以降の Apple Silicon と Windows 10 / 11 の x64。署名しない zip |
 | アイコン | ユーザーが 6 案から A「紙と行」を選んだ（「2」）。macOS は NSWorkspace の描画と「Shitagaki について」で確かめた（「4」）。Windows は手動確認（「5」） |
 | バージョン表示 | macOS は画面で確かめた（「4」）。Windows は手動確認（「5」） |
-| Windows の exe のリソース | アイコンを含めて、.res が llvm-rc の出力とバイト単位で一致した（「3」）。exe に入ったことは CI の Windows で確かめる（未実行） |
+| Windows の exe のリソース | アイコンを含めて、.res が llvm-rc の出力とバイト単位で一致した（「3」）。CI の Windows で、exe からバージョン情報、マニフェスト、アイコンを読み出せた（「7」） |
 | ライセンス表示 | macOS 向け 110、Windows 向け 79 のクレートの表示を作った（「4」） |
-| 配る zip | macOS で作り、展開して署名と中身を確かめた（「4」）。Windows の zip は CI で作る（未実行） |
+| 配る zip | macOS は手元と CI で作り、展開して署名と中身を確かめた（「4」「7」）。Windows は CI で止まった（ライセンス表示の文字コード）。直したので、次の CI で確かめる（「7」） |
 | タグからのリリース | ワークフローを書いた。タグを push して確かめるのは、まだ |
 
 ## 2. アイコンの案
@@ -36,8 +36,8 @@
 アイコン（`crates/app/icons/shitagaki.ico`、8 つの大きさ）を足した後も、同じやり方で比べた（.rc に `1 ICON "shitagaki.ico"` を足す）。
 .res は 47,852 バイトで、llvm-rc の出力とバイト単位で一致した。アイコンの組は 1 番、個々のアイコンは 1〜8 番。
 
-開発機では Windows 向けのリンクができないので、exe に入ったことは CI の Windows で確かめる
-（`ci.yml` の「exe のリソース（Windows）」: FileVersionInfo の名前と版、mt.exe で取り出したマニフェスト）。
+開発機では Windows 向けのリンクができないので、exe に入ったことは CI の Windows で確かめた（「7」。
+`ci.yml` の「exe のリソース（Windows）」: FileVersionInfo の名前と版、mt.exe で取り出したマニフェスト、アイコンの組）。
 
 ## 4. macOS で確かめたこと
 
@@ -100,5 +100,35 @@ CI の成果物（shitagaki-windows-latest の shitagaki.exe）で:
 | アイコンあり | 41.9MB | 41.9MB | 41.8MB |
 
 増えない（.app から起動すると、実行ファイルだけを起動するより 1MB ほど多い。アイコンの有無にはよらない）。
-Windows では、起動時にアイコンを 2 つ（16 と 32 の論理ピクセル）読み込む。CI の値で比べる。
-Windows のメモリは、マニフェスト（Common Controls 6）で読み込む DLL が増えるので、CI の値（M5 は空で 5.2MB）と比べる。
+Windows では、起動時にアイコンを 2 つ（16 と 32 の論理ピクセル）読み込み、マニフェスト（Common Controls 6）で読み込む DLL も増える。
+CI の値は M5 と変わらなかった（「7」）。
+
+## 7. CI（22529a1、run 47245524701）
+
+macOS は通り、Windows は「配る zip」の手順で止まった。
+
+macOS（macos-latest）:
+
+- fmt、clippy、テスト（core 93 件、app 33 件）が通った。
+- 配る zip: 中身は手元と同じ（Shitagaki.app と .icns、LICENSE、LICENSE-AIZOME、THIRD-PARTY-LICENSES.txt 329,856 バイト）。
+  ditto で展開して `codesign --verify --deep --strict` が通った。
+- メモリ（フットプリント）: 空 22.0MB、1MB 27.1MB、10MB 63.0MB（M5 の CI は 22.0、26.8、63.0MB）。
+- 入力遅延（キー 1 回の中央値）: 空 0.07ms、1MB 1.08ms、10MB 3.63ms（M5 の CI は 0.09、3.10、5.98ms）。入力の経路は変えていないので、
+  差は CI の機械の揺れとみる。
+
+Windows（windows-latest）:
+
+- fmt、clippy、テスト（core 91 件、app 33 件）が通った。
+- exe のリソース: FileVersionInfo に、ファイルの説明と製品名「Shitagaki」、版「0.1.0」、著作権「Copyright (c) 2026 zredjet」、
+  元のファイル名「shitagaki.exe」、言語「Japanese (Japan)」が出た。mt.exe で取り出したマニフェストは、書いたもの
+  （supportedOS、`true/pm` と `PerMonitorV2, PerMonitor`、Common-Controls 6.0.0.0、asInvoker）と同じ。
+  アイコンの組（RT_GROUP_ICON の 1 番）は 118 バイト（見出し 6 バイトと、8 つの大きさの項目 14 バイトずつ）。
+- メモリ（プライベート）: 空 5.2MB、1MB 10.1MB、10MB 46.7MB（M5 の CI は 5.2、10.1、46.9MB）。変わらない。
+- 配る zip で止まった。`scripts/third-party-licenses.py` が、ライセンス表示を標準出力に書くところで終了コード 1 を返した。
+  `package.py` が子の標準エラーを取り込んで捨てていたので、ログに理由が出なかった。入力遅延の計測は、この後の手順なので走っていない。
+  - 原因: Windows の Python は、パイプへの出力をシステムのコードページ（cp1252 など）で書く。表示には日本語と、ライセンスの文の記号が入るので、
+    書けずに止まる。開発機でも `PYTHONIOENCODING=cp1252` を付けると、同じ所で同じ例外（UnicodeEncodeError）になった。
+  - 直し方: `third-party-licenses.py` は、UTF-8 のバイト列のまま出し、cargo の出力も UTF-8 で読む。`package.py` は子の出力を UTF-8 で読み、
+    標準エラーは取り込まない（失敗の理由がログに残る）。直した後、`PYTHONIOENCODING=cp1252` でも通り、出力は直す前と
+    バイト単位で同じだった（macOS 向けと Windows 向けの両方）。Windows で zip ができることは、次の CI で確かめる。
+- exe（`shitagaki-windows-latest`）は、止まる前の手順で上げてある。「5」の手動確認は、この exe か次の CI のものでできる。

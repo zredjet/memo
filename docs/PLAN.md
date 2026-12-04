@@ -273,7 +273,7 @@ M5 で残っていること（人が操作して確かめる。結果が出た�
   Windows はタイトルバーとタスクバーにも付ける。macOS は NSWorkspace の描画と「Shitagaki について」で確かめた。Windows は手動確認。
 - [x] macOS の `.app` バンドル: 最低の OS の版（`LSMinimumSystemVersion` 13.0）と著作権の表示を足した。
 - [x] Windows の exe リソース（D42）: バージョン情報と、DPI 対応などの宣言（マニフェスト）。`build.rs` が .res を書く。
-  llvm-rc の出力とバイト単位で一致することを確かめた（アイコンを含めて）。CI の Windows で読み出して確かめる（未実行）。
+  llvm-rc の出力とバイト単位で一致することを確かめた（アイコンを含めて）。CI の Windows で、exe から読み出せた。
 - [x] バージョン表示（D42）: macOS はアプリのメニュー、Windows は「ヘルプ」の「Shitagaki について」。macOS は画面で確かめた。
 - [x] 依存クレートのライセンス表示を zip に入れる（D20・D42。`scripts/third-party-licenses.py`）。
 - [ ] CI でタグからリリース成果物を作る（D42。`scripts/package.py`、`.github/workflows/release.yml`）。
@@ -283,6 +283,6 @@ M5 で残っていること（人が操作して確かめる。結果が出た�
 
 M6 で残っていること:
 
-- CI（push）の結果を確かめる: Windows の exe のリソース（アイコンを含む）の読み出しと、両方の OS の zip、Windows のメモリ。
+- CI で Windows の zip ができることを確かめる（M6 の最初の CI では、ライセンス表示の文字コードで止まった。直した。`docs/M6-RESULTS.md`「7」）。
 - タグを push してリリースの下書きができることを確かめる（タグを付けるのはユーザー）。
 - Windows で手動確認（`docs/M6-RESULTS.md`「5」）。

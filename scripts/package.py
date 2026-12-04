@@ -24,7 +24,9 @@ ARCH_NAMES = {"aarch64": "arm64", "x86_64": "x64"}
 
 
 def run(*args):
-    return subprocess.run(args, cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    # 出力は UTF-8 で読む（Windows の Python の既定はシステムのコードページ）。
+    # 標準エラーは取り込まず、そのまま出す（失敗したときに理由が CI のログに残るように）。
+    return subprocess.run(args, cwd=ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
 
 
 def main():

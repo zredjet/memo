@@ -557,6 +557,7 @@ docs/PLAN.md M6。`crates/app/build.rs`、`crates/app/build/winres.rs`、`crates
   載せたリポジトリの URL がソースの在り処になる。
 - zip: `target/dist/Shitagaki-<版>-<macos|windows>-<arm64|x64>.zip`。中は同じ名前のフォルダー 1 つで、アプリ、`LICENSE`、
   `LICENSE-AIZOME`（実行ファイルに Aizome の値が入るため）、`THIRD-PARTY-LICENSES.txt`。Python の zipfile で作り、実行の権限を残す。
+  スクリプトの間の受け渡しは UTF-8 に決めて読み書きする（Windows の Python の既定はシステムのコードページで、日本語を書けずに止まる）。
 - リリース: `v` で始まるタグを push すると、`release.yml` がテストしてから両方の OS の zip を作り、GitHub のリリースの下書きに付ける
   （説明は `.github/release-notes.md`。初めて開くときの手順を書いてある）。タグと Cargo.toml の版が違えば止まる。
   公開は、人が下書きに変更点を書き、zip を確かめてから行う。push のたびの CI（`ci.yml`）でも同じ zip を作って中身を確かめる。

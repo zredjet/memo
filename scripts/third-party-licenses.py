@@ -77,7 +77,7 @@ DEALINGS IN THE SOFTWARE.""",
 
 
 def host_target():
-    out = subprocess.run(["rustc", "-vV"], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run(["rustc", "-vV"], check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
     for line in out.splitlines():
         if line.startswith("host: "):
             return line.removeprefix("host: ")
@@ -88,8 +88,9 @@ def metadata(target):
     out = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target],
         check=True,
-        capture_output=True,
-        text=True,
+        stdout=subprocess.PIPE,
+        # cargo は UTF-8 で出す。Windows の Python の既定（システムのコードページ）で読むと、作者の名前などが化けるか、読めずに止まる。
+        encoding="utf-8",
     ).stdout
     return json.loads(out)
 
@@ -181,7 +182,9 @@ def main():
     if missing:
         print("ライセンスの文が見つからないクレート:", ", ".join(missing), file=sys.stderr)
         sys.exit(1)
-    sys.stdout.write("\n".join(out))
+    # UTF-8 のバイト列のまま出す。Windows の Python は、パイプへの出力をシステムのコードページ（cp1252 など）で書くので、
+    # 日本語や記号を含む文で止まる（M6 の CI で起きた）。改行も \r\n に変えない。
+    sys.stdout.buffer.write("\n".join(out).encode("utf-8"))
 
 
 if __name__ == "__main__":
