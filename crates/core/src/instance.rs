@@ -211,8 +211,8 @@ mod os {
     use std::path::{Path, PathBuf};
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_BROKEN_PIPE, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError,
-        HANDLE, INVALID_HANDLE_VALUE,
+        CloseHandle, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+        GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND, ReadFile,
@@ -285,8 +285,14 @@ mod os {
         /// 同じパイプを使い回して、1 つずつ受け取る。受け取っている間に来た相手は、少し待って試し直す（`is_not_ready`）。
         pub fn serve(self, mut on_open: impl FnMut(Vec<PathBuf>)) {
             loop {
+                // 作った直後のパイプは、`ConnectNamedPipe` を呼ぶ前でも相手を受け付ける。呼ぶ前につながった相手は
+                // ERROR_PIPE_CONNECTED、つないで書いて閉じるまで済ませた相手は ERROR_NO_DATA で知らされる。
+                // どちらも、書かれたものはパイプに残っているので読む（ERROR_NO_DATA を捨てていた。docs/M5-RESULTS.md「8」）。
                 let connected = unsafe { ConnectNamedPipe(self.0, std::ptr::null_mut()) } != 0
-                    || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+                    || matches!(
+                        unsafe { GetLastError() },
+                        ERROR_PIPE_CONNECTED | ERROR_NO_DATA
+                    );
                 if connected {
                     if let Some(paths) = self.read_message().as_deref().and_then(decode) {
                         on_open(paths);
@@ -457,6 +463,21 @@ mod tests {
         expected.sort();
         assert_eq!(received, expected);
         drop(primary);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 最初の起動が待ち受けの場所を作ってから受け取り始めるまでの間に、2 つ目の起動が「つなぐ・書く・閉じる」を済ませても届く。
+    /// Windows では、この相手を `ConnectNamedPipe` が ERROR_NO_DATA で知らせる（CI で 1 度落ちた。docs/M5-RESULTS.md「8」）。
+    #[test]
+    fn a_message_sent_before_serving_starts_arrives() {
+        let root = temp_root("early");
+        fs::create_dir_all(&root).unwrap();
+        let listener = os::Listener::bind(&root).unwrap();
+        let absolute = std::env::temp_dir().join("early.txt");
+        forward(&root, std::slice::from_ref(&absolute)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || listener.serve(move |paths| tx.send(paths).unwrap()));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), [absolute]);
         let _ = fs::remove_dir_all(&root);
     }
 
