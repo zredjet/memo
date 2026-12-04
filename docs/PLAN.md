@@ -38,7 +38,7 @@ macOS（2026-11-27、Rust 1.99.0）で確認したことは M0 の各行と `doc
 
 クリップボード、アンドゥ、メニュー、スクロールバーは M1、セッション復元、自動保存、二重起動の受け渡しは M2、
 ファイルの読み書きと文字コードは M3、検索・置換とステータスバーは M4、Finder・Dock・エクスプローラーから開くのは M5 で作った。
-M6（配布）は作業中。残りは、CI とタグからのリリースの確認と、Windows での手動確認。
+M6（配布）は作業中。v0.1.0 を公開した。残りは、Windows での手動確認と、公開した zip を初めて開くときの確認（人が操作する）。
 ダークモードは M0 で確かめた。
 
 ## M0. 実機での検証
@@ -276,12 +276,13 @@ M5 で残っていること（人が操作して確かめる。結果が出た�
   llvm-rc の出力とバイト単位で一致することを確かめた（アイコンを含めて）。CI の Windows で、exe から読み出せた。
 - [x] バージョン表示（D42）: macOS はアプリのメニュー、Windows は「ヘルプ」の「Shitagaki について」。macOS は画面で確かめた。
 - [x] 依存クレートのライセンス表示を zip に入れる（D20・D42。`scripts/third-party-licenses.py`）。
-- [ ] CI でタグからリリース成果物を作る（D42。`scripts/package.py`、`.github/workflows/release.yml`）。
-  zip は macOS で作って確かめ、push のたびの CI で両方の OS で作れている。タグからの実行は、まだ確かめていない。
+- [x] CI でタグからリリース成果物を作る（D42。`scripts/package.py`、`.github/workflows/release.yml`）。
+  v0.1.0 のタグで、両方の OS の zip を付けたリリースの下書きができ、ユーザーの依頼で公開した（`docs/M6-RESULTS.md`「9」）。
 
 結果は `docs/M6-RESULTS.md`（作業中）。
 
 M6 で残っていること:
 
-- タグを push してリリースの下書きができることを確かめる（タグを付けるのはユーザー）。
+- 公開した v0.1.0 の zip をダウンロードして初めて開く（macOS の「このまま開く」、Windows の SmartScreen）。
+  手順がリリースの説明と違っていたら、`.github/release-notes.md` とリリースの説明を直す。
 - Windows で手動確認（`docs/M6-RESULTS.md`「5」）。
