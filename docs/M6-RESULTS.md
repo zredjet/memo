@@ -11,7 +11,7 @@
 | バージョン表示 | macOS は画面で確かめた（「4」）。Windows は手動確認（「5」） |
 | Windows の exe のリソース | アイコンを含めて、.res が llvm-rc の出力とバイト単位で一致した（「3」）。CI の Windows で、exe からバージョン情報、マニフェスト、アイコンを読み出せた（「7」） |
 | ライセンス表示 | macOS 向け 110、Windows 向け 79 のクレートの表示を作った（「4」） |
-| 配る zip | macOS は手元と CI で作り、展開して署名と中身を確かめた（「4」「7」）。Windows は CI で止まった（ライセンス表示の文字コード）。直したので、次の CI で確かめる（「7」） |
+| 配る zip | macOS は手元と CI で作り、展開して署名と中身を確かめた（「4」「7」）。Windows は最初の CI で止まり（ライセンス表示の文字コード）、直した後の CI で作れた（「7」「8」） |
 | タグからのリリース | ワークフローを書いた。タグを push して確かめるのは、まだ |
 
 ## 2. アイコンの案
@@ -130,5 +130,33 @@ Windows（windows-latest）:
     書けずに止まる。開発機でも `PYTHONIOENCODING=cp1252` を付けると、同じ所で同じ例外（UnicodeEncodeError）になった。
   - 直し方: `third-party-licenses.py` は、UTF-8 のバイト列のまま出し、cargo の出力も UTF-8 で読む。`package.py` は子の出力を UTF-8 で読み、
     標準エラーは取り込まない（失敗の理由がログに残る）。直した後、`PYTHONIOENCODING=cp1252` でも通り、出力は直す前と
-    バイト単位で同じだった（macOS 向けと Windows 向けの両方）。Windows で zip ができることは、次の CI で確かめる。
-- exe（`shitagaki-windows-latest`）は、止まる前の手順で上げてある。「5」の手動確認は、この exe か次の CI のものでできる。
+    バイト単位で同じだった（macOS 向けと Windows 向けの両方）。直した後の CI で、Windows の zip ができた（「8」）。
+- exe（`shitagaki-windows-latest`）は、止まる前の手順で上げてある。
+
+## 8. CI（fd40b28、run 47246504354）
+
+macOS と Windows の両方が通った。
+
+- Windows の配る zip ができた。中身は `Shitagaki-0.1.0-windows-x64/` の下に shitagaki.exe（3,285,504 バイト）、LICENSE、LICENSE-AIZOME、
+  THIRD-PARTY-LICENSES.txt（297,927 バイト。開発機で Windows 向けに作ったものと同じ大きさ）。
+  LICENSE と LICENSE-AIZOME は macOS の zip より 21〜22 バイト大きい。CI の Windows の git が、取り出すときに改行を CRLF にするため。
+  Windows で読むファイルなので、そのままにする。
+- exe のリソースは前の CI と同じ（版 0.1.0、アイコンの組 118 バイト）。テストは macOS（core 93 件、app 33 件）と
+  Windows（core 91 件、app 33 件）で通った。
+- メモリ:
+
+| | 空 | 1MB | 10MB | M5 の CI（空、1MB、10MB） |
+|---|---|---|---|---|
+| macOS（フットプリント） | 22.2MB | 26.9MB | 62.8MB | 22.0、26.8、63.0MB |
+| Windows（プライベート） | 5.1MB | 10.1MB | 46.7MB | 5.2、10.1、46.9MB |
+
+- 入力遅延（キー 1 回の中央値）:
+
+| | 空 | 1MB | 10MB | M5 の CI（空、1MB、10MB） |
+|---|---|---|---|---|
+| macOS | 0.09ms | 1.33ms | 4.32ms | 0.09、3.10、5.98ms |
+| Windows | 0.31ms | 1.53ms | 2.62ms | 0.44、1.56、3.00ms |
+
+  10MB のファイルを開く時間（中央値）は macOS 53.77ms、Windows 55.48ms（M5 の CI は 58.78、50.24ms）。
+  M6 は入力と描画の経路を変えていないので、差は CI の機械の揺れとみる。
+- 「5」の手動確認は、この run の `shitagaki-windows-latest` の exe でできる（zip を作る前のものと中身は同じ）。

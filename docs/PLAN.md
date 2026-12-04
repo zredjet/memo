@@ -277,12 +277,11 @@ M5 で残っていること（人が操作して確かめる。結果が出た�
 - [x] バージョン表示（D42）: macOS はアプリのメニュー、Windows は「ヘルプ」の「Shitagaki について」。macOS は画面で確かめた。
 - [x] 依存クレートのライセンス表示を zip に入れる（D20・D42。`scripts/third-party-licenses.py`）。
 - [ ] CI でタグからリリース成果物を作る（D42。`scripts/package.py`、`.github/workflows/release.yml`）。
-  zip は macOS で作って確かめた。タグからの実行は、まだ確かめていない。
+  zip は macOS で作って確かめ、push のたびの CI で両方の OS で作れている。タグからの実行は、まだ確かめていない。
 
 結果は `docs/M6-RESULTS.md`（作業中）。
 
 M6 で残っていること:
 
-- CI で Windows の zip ができることを確かめる（M6 の最初の CI では、ライセンス表示の文字コードで止まった。直した。`docs/M6-RESULTS.md`「7」）。
 - タグを push してリリースの下書きができることを確かめる（タグを付けるのはユーザー）。
 - Windows で手動確認（`docs/M6-RESULTS.md`「5」）。
