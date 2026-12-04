@@ -5,7 +5,9 @@
   CFBundleDocumentTypes: Finder の「このアプリケーションで開く」と Dock へのドロップで受け付けるファイルの種類。
   テキスト（public.text。プレーンテキスト、ソースコード、CSV、JSON などを含む）だけにする。
   LSHandlerRank を Alternate にして、ほかのアプリの代わりに既定のアプリにはならないようにする。
-  アイコン、最低の OS の版（Q5）は M6 で足す。
+  LSMinimumSystemVersion: 配る対象は macOS 13 以降（docs/DECISIONS.md D41）。
+  NSHumanReadableCopyright: Finder の「情報を見る」に出る（crates/app/src/main.rs の COPYRIGHT と同じ文）。
+  CFBundleIconFile: Contents/Resources/Shitagaki.icns（crates/app/icons/ から写す。scripts/make-icons.py が作る。D43）。
 -->
 <plist version="1.0">
 <dict>
@@ -30,6 +32,8 @@
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>shitagaki</string>
+	<key>CFBundleIconFile</key>
+	<string>Shitagaki</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.zredjet.shitagaki</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -42,7 +46,11 @@
 	<string>@VERSION@</string>
 	<key>CFBundleVersion</key>
 	<string>@VERSION@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright (c) 2026 zredjet</string>
 </dict>
 </plist>

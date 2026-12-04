@@ -12,6 +12,7 @@ mod layout;
 // Finder と Dock から開くファイルを受け取る（D39）。macOS だけの仕組み。
 #[cfg(target_os = "macos")]
 mod macos;
+// Windows のリソースファイルを書く処理（build.rs が使う）。テストをここで走らせる。
 mod menu;
 mod paint;
 mod render;
@@ -22,6 +23,9 @@ mod store;
 mod tab;
 mod tabbar;
 mod theme;
+#[cfg(test)]
+#[path = "../build/winres.rs"]
+mod winres;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -49,6 +53,38 @@ use store::Store;
 use tab::Tab;
 use tabbar::{Marks, Strip};
 use theme::Theme;
+
+/// アプリの版（Cargo.toml のワークスペースの版）。「Shitagaki について」に出す。
+/// .app の Info.plist（`scripts/make-app.sh`）と exe のバージョン情報（`build.rs`）も、同じ版から作る。
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// 著作権の表示（LICENSE と同じ）。Info.plist と `build.rs` にも同じ文がある。
+const COPYRIGHT: &str = "Copyright (c) 2026 zredjet";
+
+/// Windows: タイトルバーとタスクバーのアイコンを、exe のリソースのアイコン（`build.rs` が入れる。D43）から、
+/// 画面の倍率に合う大きさで読んで付ける。winit はウィンドウにアイコンを付けないので、付けないと OS の既定の絵になる。
+/// macOS は .app のアイコンを OS が使うので要らない。
+#[cfg(target_os = "windows")]
+fn set_window_icons(window: &Window) {
+    use winit::dpi::PhysicalSize;
+    use winit::platform::windows::{IconExtWindows, WindowExtWindows};
+    use winit::window::Icon;
+
+    /// `build.rs` の `ICON_ID`。
+    const ICON_ID: u16 = 1;
+    let scale = window.scale_factor();
+    let load = |logical: f64| {
+        let side = (logical * scale).round() as u32;
+        Icon::from_resource(ICON_ID, Some(PhysicalSize::new(side, side)))
+    };
+    // 小さいアイコン（タイトルバー）は 16、大きいアイコン（タスクバー、Alt+Tab）は 32 の論理ピクセル。
+    match (load(16.0), load(32.0)) {
+        (Ok(small), Ok(large)) => {
+            window.set_window_icon(Some(small));
+            window.set_taskbar_icon(Some(large));
+        }
+        (Err(error), _) | (_, Err(error)) => eprintln!("アイコンを読めません: {error}"),
+    }
+}
 
 /// 既定のウィンドウの大きさ（論理ピクセル）。計測もこの大きさで行う（docs/SPEC.md「性能の目標」）。
 const DEFAULT_WIDTH: f64 = 900.0;
@@ -565,6 +601,22 @@ impl App {
         dialog.show();
     }
 
+    /// 「Shitagaki について」（macOS 以外）。名前、版、著作権、ライセンスの置き場所を出す。
+    fn show_about(&self) {
+        let mut dialog = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Info)
+            .set_title(format!("{APP_NAME} について"))
+            .set_description(format!(
+                "{APP_NAME} {VERSION}\n{COPYRIGHT}\n\n\
+                 ライセンスは、配布した zip の LICENSE、LICENSE-AIZOME、THIRD-PARTY-LICENSES.txt にあります。"
+            ))
+            .set_buttons(rfd::MessageButtons::Ok);
+        if let Some(window) = &self.window {
+            dialog = dialog.set_parent(window.as_ref());
+        }
+        dialog.show();
+    }
+
     /// 今のタブの並び（横のスクロールを含む）。
     fn strip(&self, layout: Layout) -> Strip {
         Strip::new(layout, self.tabs.len(), self.tab_scroll)
@@ -667,6 +719,8 @@ impl ApplicationHandler<UserEvent> for App {
             window.set_visible(true);
         }
         window.set_ime_allowed(true);
+        #[cfg(target_os = "windows")]
+        set_window_icons(&window);
 
         let surface = softbuffer::Context::new(window.clone())
             .and_then(|context| softbuffer::Surface::new(&context, window.clone()));

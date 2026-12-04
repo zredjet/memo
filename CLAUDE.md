@@ -18,7 +18,7 @@ Windows / macOS 向けの、省メモリで軽量なタブ式メモ帳。Rust �
 - `docs/PLAN.md`: 今どこまでできていて、次に何をするか。**作業はここのマイルストーン順に進める。**
 - `docs/SPEC.md`: 何を作るか、何を作らないか、性能の目標。
 - `docs/ARCHITECTURE.md`: 構成、メモリ設計のルール、セッションファイル、自動保存。
-- `docs/DECISIONS.md`: なぜこの構成か（実測値つき）と、ユーザーの判断が必要な未決事項（Q3、Q4、Q5、Q8）。
+- `docs/DECISIONS.md`: なぜこの構成か（実測値つき）と、ユーザーの判断が必要な未決事項（Q3、Q4）。
 - `docs/DESIGN.md`: 見た目。デザインシステム「Aizome」から取り入れた色・寸法・言葉づかい。
 
 ## 変えてはいけないこと
@@ -45,6 +45,8 @@ cargo run -p memo-app -- <ファイル...>   # 起動（引数のファイルを
 MEMO_SESSION_DIR=<ディレクトリ> cargo run -p memo-app   # 普段のセッションに触れずに起動する（保存先ごとに 1 つだけ起動できる）
 cargo build --release -p memo-app       # リリースビルド（計測はこちらで行う）
 scripts/make-app.sh                     # macOS の .app バンドル（target/release/Shitagaki.app。Finder や Dock から開くのに要る）
+python3 scripts/package.py              # 配る zip（target/dist/。macOS は先に make-app.sh、Windows は先にリリースビルド）
+python3 scripts/make-icons.py           # アイコン（crates/app/icons/）を描き直す。デザインを変えたときだけ。できたファイルもコミットする
 cargo test --workspace
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings

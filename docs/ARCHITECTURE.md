@@ -52,6 +52,10 @@ crates/
     theme/aizome.rs  Aizome の値。MIT の対象外（LICENSE-AIZOME）（実装済み）
     bench.rs      計測モード（`--features bench` のときだけコンパイル）（実装済み）
   app/macos/Info.plist  macOS の .app バンドルの Info.plist（`scripts/make-app.sh` が使う。D39）
+  app/build.rs   Windows の exe にバージョン情報、マニフェスト、アイコンを入れる（.res を書いてリンカーに渡す。D42・D43）
+  app/build/winres.rs  .res ファイルとバージョン情報の形式（build.rs が使う。テストは memo-app の単体テストで走る）
+  app/windows/shitagaki.exe.manifest  Windows の exe のマニフェスト（D42）
+  app/icons/     アプリのアイコン（Shitagaki.icns と shitagaki.ico）。`scripts/make-icons.py` の生成物を入れておく（D43）
 vendor/
   softbuffer/   softbuffer 0.4.8。macOS 実装だけ手を入れた（docs/DECISIONS.md D15、PATCHED.md）。ワークスペースの対象外
   cosmic-text/  cosmic-text 0.19.0。複数行の削除と挿入だけ手を入れた（D21、PATCHED.md）。ワークスペースの対象外
@@ -299,3 +303,15 @@ core を分ける理由は 2 つ。ウィンドウなしで速くテストでき
 - `python3 scripts/make-testdata.py <出力先>`: 計測用のファイル（1MB、10MB、小さなファイル 20 個）を毎回同じ内容で作る。
 - `scripts/xvfb-input.py`: Linux の仮想ディスプレイで、クリックやキー入力を送る。画面を人が操作できない環境での確認に使う。
 - メモリや入力遅延に影響しうる変更をしたら、前後の数値を報告する。
+
+## 配布
+
+docs/DECISIONS.md D41・D42・D43。
+
+- `scripts/make-app.sh`（macOS）: `target/release/Shitagaki.app` を作り、ad-hoc 署名をする。
+- `python3 scripts/package.py`: 配る zip（`target/dist/Shitagaki-<版>-<OS>-<CPU>.zip`）を作る。macOS は先に `scripts/make-app.sh`、
+  Windows は先に `cargo build --release -p memo-app`。
+- `python3 scripts/third-party-licenses.py [--target <三つ組>]`: 依存クレートのライセンス表示を標準出力へ出す（`package.py` が使う）。
+- `python3 scripts/make-icons.py [--preview <ディレクトリ>]`: アイコン（`crates/app/icons/`）を描き直す。デザインを変えたときだけ動かし、
+  できた 2 つのファイルをコミットする（ビルドでは動かさない）。
+- `.github/workflows/release.yml`: `v` で始まるタグの push で、両方の OS の zip を作り、GitHub のリリースの下書きに付ける。

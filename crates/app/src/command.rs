@@ -40,6 +40,8 @@ pub enum Command {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    /// 「Shitagaki について」（名前と版）。macOS では使わない（OS 標準のパネルを muda が出す。`menu::about_metadata`）。
+    About,
     Quit,
 }
 
@@ -69,6 +71,7 @@ impl Command {
             Command::ZoomIn,
             Command::ZoomOut,
             Command::ZoomReset,
+            Command::About,
             Command::Quit,
         ];
         all.extend(Encoding::ALL.map(Command::SetEncoding));
@@ -102,6 +105,7 @@ impl Command {
             Command::ZoomIn => "zoom-in",
             Command::ZoomOut => "zoom-out",
             Command::ZoomReset => "zoom-reset",
+            Command::About => "about",
             Command::Quit => "quit",
             Command::SetEncoding(encoding) => {
                 return format!("encoding-{}", encoding_key(encoding));
@@ -297,6 +301,7 @@ impl App {
             Command::ZoomIn => self.set_zoom(layout::step_zoom(self.zoom, 1)),
             Command::ZoomOut => self.set_zoom(layout::step_zoom(self.zoom, -1)),
             Command::ZoomReset => self.set_zoom(layout::ZOOM_DEFAULT),
+            Command::About => self.show_about(),
             Command::Quit => self.quit_requested = true,
         }
     }

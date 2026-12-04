@@ -38,6 +38,7 @@ macOS（2026-11-27、Rust 1.99.0）で確認したことは M0 の各行と `doc
 
 クリップボード、アンドゥ、メニュー、スクロールバーは M1、セッション復元、自動保存、二重起動の受け渡しは M2、
 ファイルの読み書きと文字コードは M3、検索・置換とステータスバーは M4、Finder・Dock・エクスプローラーから開くのは M5 で作った。
+M6（配布）は作業中。残りは、CI とタグからのリリースの確認と、Windows での手動確認。
 ダークモードは M0 で確かめた。
 
 ## M0. 実機での検証
@@ -266,8 +267,22 @@ M5 で残っていること（人が操作して確かめる。結果が出た�
 
 ## M6. 配布
 
-- [ ] アイコン、macOS の `.app` バンドル（Info.plist と `scripts/make-app.sh` は M5 で作った。アイコンと最低の OS の版（Q5）を足す）、
-  Windows の exe リソース（アイコン、バージョン情報、DPI 対応の宣言）。
-- [ ] バージョン表示。
-- [ ] CI でタグからリリース成果物を作る。
-- [ ] 配布形態（Q8）に応じた署名。
+- [x] 配布形態（Q5・Q8 → D41）: macOS 13 以降の Apple Silicon と Windows 10 / 11 の x64 に、署名しない zip で配る
+  （macOS は ad-hoc 署名だけ。公証、インストーラー、自動更新はしない）。
+- [x] アイコン（D43）: ユーザーが 6 案から A「紙と行」を選んだ。`scripts/make-icons.py` が .icns と .ico を描き、.app と exe に入れる。
+  Windows はタイトルバーとタスクバーにも付ける。macOS は NSWorkspace の描画と「Shitagaki について」で確かめた。Windows は手動確認。
+- [x] macOS の `.app` バンドル: 最低の OS の版（`LSMinimumSystemVersion` 13.0）と著作権の表示を足した。
+- [x] Windows の exe リソース（D42）: バージョン情報と、DPI 対応などの宣言（マニフェスト）。`build.rs` が .res を書く。
+  llvm-rc の出力とバイト単位で一致することを確かめた（アイコンを含めて）。CI の Windows で読み出して確かめる（未実行）。
+- [x] バージョン表示（D42）: macOS はアプリのメニュー、Windows は「ヘルプ」の「Shitagaki について」。macOS は画面で確かめた。
+- [x] 依存クレートのライセンス表示を zip に入れる（D20・D42。`scripts/third-party-licenses.py`）。
+- [ ] CI でタグからリリース成果物を作る（D42。`scripts/package.py`、`.github/workflows/release.yml`）。
+  zip は macOS で作って確かめた。タグからの実行は、まだ確かめていない。
+
+結果は `docs/M6-RESULTS.md`（作業中）。
+
+M6 で残っていること:
+
+- CI（push）の結果を確かめる: Windows の exe のリソース（アイコンを含む）の読み出しと、両方の OS の zip、Windows のメモリ。
+- タグを push してリリースの下書きができることを確かめる（タグを付けるのはユーザー）。
+- Windows で手動確認（`docs/M6-RESULTS.md`「5」）。

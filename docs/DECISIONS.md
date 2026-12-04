@@ -487,7 +487,7 @@ docs/PLAN.md M5。`crates/app/src/macos.rs`、`crates/app/macos/Info.plist`、`s
   `objc_msgSend` は、呼ぶメソッドの型の関数ポインタにしてから呼ぶ（arm64 では可変長引数の関数として呼べない）。
 - 受け取るには .app バンドルが要る。`scripts/make-app.sh` が `target/<profile>/Shitagaki.app` を作り、自分の機械で動かすための
   ad-hoc 署名をする。バンドル ID は `io.github.zredjet.shitagaki`（D27）。`CFBundleDevelopmentRegion` は `ja`
-  （AppKit が足すメニューの項目「絵文字と記号」なども日本語で出る）。アイコン、最低の OS の版（Q5）、配布用の署名と公証（Q8）は M6。
+  （AppKit が足すメニューの項目「絵文字と記号」なども日本語で出る）。アイコン、最低の OS の版、配布の形は M6（D41）。
 - 受け付けるファイルの種類（`CFBundleDocumentTypes`）は `public.text` だけ（プレーンテキスト、Markdown、JSON、CSV など）。
   `LSHandlerRank` は `Alternate`（「このアプリケーションで開く」に出るが、既定のアプリにはならない）。
   この Mac で OS に聞いた結果: .txt、.md、.json、.csv、拡張子の無い README には出て、既定のアプリは変わらない。
@@ -500,7 +500,7 @@ docs/PLAN.md M5。`crates/app/src/macos.rs`、`crates/app/macos/Info.plist`、`s
   2 つ目以降は 3 秒まで試し直すので、全部届く（`memo_core::instance` のテスト `many_forwards_at_once_all_arrive`。15 個）。
   Windows では、最初の起動がパイプを作ってから受け取り始めるまでの間に「つなぐ・書く・閉じる」を済ませた 1 つを捨てていた
   （`ConnectNamedPipe` の ERROR_NO_DATA。CI で見つけて直した。docs/M5-RESULTS.md「8」）。
-- Windows のレジストリには登録しない（ユーザーの判断。インストーラーの有無（Q8）と一緒に M6 で決める）。
+- Windows のレジストリには登録しない（ユーザーの判断）。インストーラーも作らない（D41）。
   一覧に無いときは「別のアプリを選択 → この PC で別のアプリを探す」で exe を選ぶ。一度選ぶと、Windows が一覧に覚える。
   一覧に出る名前は exe のバージョン情報（M6）から来る。
 
@@ -514,6 +514,82 @@ docs/PLAN.md M5。`crates/app/src/macos.rs`、`crates/app/macos/Info.plist`、`s
   打ってから消したタブは、空でも置き換えない。開く道（引数、Finder と Dock、2 つ目の起動、「開く…」、ウィンドウへのドロップ）すべてで同じ。
   macOS のテキストエディットなどと同じ振る舞い。
 - 置き換えるタブには本文もバックアップも無いので、失うものは無い。
+
+### D41. 配るのは署名しない zip。macOS は Apple Silicon、Windows は x64（2026-12-04）
+
+Q5・Q8 への答え（ユーザーの判断）。docs/PLAN.md M6。
+
+- 対象: macOS 13 以降の Apple Silicon（arm64）と、Windows 10 / 11 の x64。Intel の Mac と Windows の ARM64 向けには作らない。
+  macOS の最低の版は、Info.plist の `LSMinimumSystemVersion`（13.0）で示す。実行ファイルそのものは Rust の既定（macOS 11）で作る。
+  13 で動くことは確かめていない（開発機は macOS 26、CI は GitHub の macos-latest）。
+- macOS: ad-hoc 署名の .app を zip で配る。Developer ID の署名と公証はしない（Apple Developer Program に入っていない）。
+  ダウンロードした人は、初回だけ「システム設定 → プライバシーとセキュリティ → このまま開く」で開く（README に書く）。
+  公証は、後から CI の手順に足せる。
+- Windows: 署名しない exe を zip で配る。インストーラーは作らず、レジストリにも書かない（D39）。置いた場所から起動する。
+  初回に SmartScreen の警告が出たら「詳細情報 → 実行」で開く。コード署名の証明書は使わない。
+- 自動更新はしない（docs/SPEC.md「対象外」）。新しい版は、GitHub のリリースから手で取ってくる。
+
+### D42. 配る zip は `scripts/package.py` で作る。exe のリソースは .res を自分で書く。版は「Shitagaki について」で出す（2026-12-04）
+
+docs/PLAN.md M6。`crates/app/build.rs`、`crates/app/build/winres.rs`、`crates/app/windows/shitagaki.exe.manifest`、
+`scripts/package.py`、`scripts/third-party-licenses.py`、`.github/workflows/release.yml`、`.github/release-notes.md`。
+
+- Windows の exe のリソース: バージョン情報（エクスプローラーのプロパティ、「プログラムから開く」の一覧、タスクマネージャーに出る名前）と
+  マニフェスト（Windows 10 / 11 向けの印、Per-Monitor V2 の DPI 対応、Common Controls 6、管理者の権限を求めない）。
+  rc.exe（Windows SDK）も embed-resource などのクレートも使わず、`build.rs` が .res ファイルを直接書いてリンカーに渡す
+  （`cargo:rustc-link-arg-bins`。link.exe と lld-link は .res をそのまま受け取る）。依存クレートを足さずに済み、開発機（macOS）でも
+  同じものを作ってテストできるため。形式は小さい（ヘッダーと中身の並び。バージョン情報は名前と値の要素の木）。
+  書いた .res は、同じ内容の .rc を llvm-rc（LLVM の rc.exe 互換）で変換したものとバイト単位で一致した（`docs/M6-RESULTS.md`「3」）。
+  CI の Windows では、できた exe からバージョン情報（.NET の FileVersionInfo）とマニフェスト（mt.exe）を読み出して確かめる。
+  MSVC 以外（GNU）の Windows 向けビルドには入れない（警告を出す）。アイコンも同じ .res に入れる（D43）。
+- Common Controls 6 を宣言すると、メッセージダイアログ（rfd は MessageBoxW を使う）のボタンが今の Windows の見た目になる。
+  DPI の宣言は winit も起動時に API で行うが、マニフェストなら、イベントループを作る前に出すダイアログ（二重起動の知らせ）から効く。
+- バージョン表示: macOS はアプリのメニューの「Shitagaki について」（OS 標準のパネル。muda の `PredefinedMenuItem::about`。
+  アイコンは .app のもの）。Windows はメニューバーの「ヘルプ」の「Shitagaki について」（rfd のメッセージダイアログ）。
+  muda の Windows の about は項目名が英語（Name:、Version:）で、ほかの画面と合わないので使わない。
+  版は Cargo.toml（ワークスペース）の 1 か所から、画面（`env!("CARGO_PKG_VERSION")`）、Info.plist（`scripts/make-app.sh`）、
+  exe のバージョン情報（`build.rs`）に入る。
+- ライセンス表示（D20）: `scripts/third-party-licenses.py` が `cargo metadata` から、配る実行ファイルに入るクレート
+  （memo-app から通常の依存でたどれるもの。ターゲットごと）を選び、パッケージに入っているライセンスのファイルを並べる。
+  同じ文は 2 回目から省く。パッケージにファイルが無いもの（objc2 の一族、harfrust、clipboard-win。どれも MIT か BSL-1.0）は、
+  その標準の文を Cargo.toml の作者と一緒に載せる（cargo-about と同じやり方）。どれでもないものがあれば止まる。
+  2026-12-04 の時点で macOS 向けは 110、Windows 向けは 79 のクレート。MPL-2.0 の option-ext（directories の依存）は、
+  載せたリポジトリの URL がソースの在り処になる。
+- zip: `target/dist/Shitagaki-<版>-<macos|windows>-<arm64|x64>.zip`。中は同じ名前のフォルダー 1 つで、アプリ、`LICENSE`、
+  `LICENSE-AIZOME`（実行ファイルに Aizome の値が入るため）、`THIRD-PARTY-LICENSES.txt`。Python の zipfile で作り、実行の権限を残す。
+- リリース: `v` で始まるタグを push すると、`release.yml` がテストしてから両方の OS の zip を作り、GitHub のリリースの下書きに付ける
+  （説明は `.github/release-notes.md`。初めて開くときの手順を書いてある）。タグと Cargo.toml の版が違えば止まる。
+  公開は、人が下書きに変更点を書き、zip を確かめてから行う。push のたびの CI（`ci.yml`）でも同じ zip を作って中身を確かめる。
+
+### D43. アイコンは「紙と行」。`scripts/make-icons.py` が描き、できた .icns と .ico をリポジトリに入れる（2026-12-04）
+
+docs/PLAN.md M6。`scripts/make-icons.py`、`crates/app/icons/`、`crates/app/build.rs`、`crates/app/src/main.rs`（`set_window_icons`）。
+
+- デザイン: ユーザーが 6 案から選んだ A「紙と行」（`docs/M6-RESULTS.md`「2」）。白い紙に文字の行とカーソル。
+  macOS は藍色の角丸の板に紙を載せる（macOS のアイコンの決まりの形と大きさ。1024 の升目で 824 の板）。
+  Windows は紙だけで、白い背景でも形が分かるように縁取りを付ける。文字（フォント）は使わない。
+  色はこのアイコンのために選んだもので、Aizome の値は使わない（Aizome の値はアプリの画面の中だけで使う）。
+- 作り方: Python の標準ライブラリだけで描く（形は角の丸い四角だけ。画素の中心から縁までの距離で、縁を 1px の幅でぼかす）。
+  1024 の升目の座標を大きさごとに縮めて描き、64px 以下では紙・行・カーソルの縁を画素の境目にそろえ、線を 1px 以上にする。
+  小さいもの（macOS は 32px 以下、Windows は 24px 以下）は行を 3 本に減らして濃くする。
+  SVG の描画、ImageMagick、iconutil などの外の道具と依存クレートは使わない。同じスクリプトからは同じバイト列ができる。
+  できたファイルはリポジトリに入れ、ビルドとリリースの CI に Python の画像処理を要らなくする。デザインを変えたらスクリプトを動かして入れ直す。
+- macOS（`crates/app/icons/Shitagaki.icns`。`make-app.sh` が .app の Resources に置き、Info.plist の `CFBundleIconFile` で示す）:
+  PNG で 32〜1024px の 8 枚。等倍の 16 と 32（ic04、ic05、icp4、icp5）は入れない。macOS 26 で確かめたこと（`docs/M6-RESULTS.md`「4」）:
+  - 等倍の 16 と 32 を入れると、その大きさで出すとき（Retina でない画面）だけ、灰色の角丸の板の上に縮めて置かれた。
+    iconutil で作った .icns でも、板の縁を画素にそろえなくても同じだった。入れなければ、OS が 2 倍のものを縮めて使い、そうならない。
+  - icp4 と icp5（PNG で入れる種類）は、ImageIO が正しく読まない（色の乱れた画像になる）。
+  - 板の形のアイコンは、OS の形で切り抜かれ、縁の光と影が付く。だから板の外に影を描かない。板の縁は小さいときも画素にそろえない
+    （どの大きさでも同じ形のまま縮める）。
+  - macOS 13〜15 での見え方は確かめていない（板の形と大きさは、Apple の決まりに合わせてある）。
+- Windows（`crates/app/icons/shitagaki.ico`）: 16、20、24、32、40、48、64、256px（表示の倍率 100〜250% の小さいアイコンと、
+  エクスプローラーの大きいアイコン）。256 は PNG、それより小さいものは 32 ビットのビットマップ（Windows のアイコンの慣習）。
+  `build.rs` が D42 の .res に、アイコン（RT_ICON）とその組（RT_GROUP_ICON の 1 番）として入れる。エクスプローラーは、
+  exe の最初のアイコンの組を exe のアイコンにする。アイコンを入れた .res も、llvm-rc の出力とバイト単位で一致した。
+- Windows のウィンドウ: winit はウィンドウにアイコンを付けないので、起動時に exe のリソースから、画面の倍率に合う大きさ
+  （論理ピクセルで 16 と 32）を読んで、タイトルバー（小）とタスクバー・Alt+Tab（大）に付ける（`set_window_icons`）。
+  ウィンドウを別の倍率のモニターへ動かしたときは読み直さない（OS が縮めて出す）。読めなければ、標準エラーに書いて既定の絵のままにする。
+- メモリ: macOS の .app でアイコンを入れる前と後を交互に 3 回測って、変わらなかった（`docs/M6-RESULTS.md`「6」）。
 
 ## 未決事項（実装がここに当たったら、先にユーザーへ確認する）
 
@@ -531,10 +607,3 @@ v1 では非対応とする想定。対応が必要ならマイルストーン�
 日本語の字形が中国語フォントで出ないこと（OS のロケールが日本語のとき）を M0 で確認する。
 macOS は確認済み（Hiragino Sans が選ばれ、日本の字形で出る。`docs/M0-RESULTS.md`「2」）。Windows は未確認。
 
-### Q5. 対応 OS とアーキテクチャ
-
-暫定: Windows 10 / 11（x64）、macOS 13 以降（Apple Silicon / Intel）。Windows ARM64 の要否も未定。
-
-### Q8. 配布形態
-
-コード署名・公証（macOS）、インストーラの有無（Windows）、自動更新をしない方針でよいか。

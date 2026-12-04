@@ -5,7 +5,7 @@
 #   scripts/make-app.sh            リリースビルドから target/release/Shitagaki.app を作る
 #   scripts/make-app.sh --debug    デバッグビルドから target/debug/Shitagaki.app を作る
 #
-# 自分の機械で動かすための ad-hoc 署名だけをする。アイコン、配布用の署名と公証は M6（docs/PLAN.md、Q8）。
+# ad-hoc 署名だけをする（Developer ID の署名と公証はしない。docs/DECISIONS.md D41）。配る zip は scripts/package.py が作る。
 # 一度起動するか `open -a` で開くと、Finder の「このアプリケーションで開く」に出るようになる。
 set -euo pipefail
 
@@ -28,9 +28,10 @@ version="$(cargo pkgid -p memo-app | sed 's/.*[#@]//')"
 
 app="target/$profile/Shitagaki.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 sed "s/@VERSION@/$version/g" crates/app/macos/Info.plist > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" > /dev/null
 cp "target/$profile/shitagaki" "$app/Contents/MacOS/shitagaki"
+cp crates/app/icons/Shitagaki.icns "$app/Contents/Resources/Shitagaki.icns"
 codesign --force --sign - "$app" 2> /dev/null
 echo "$app"

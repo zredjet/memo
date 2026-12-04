@@ -1,0 +1,72 @@
+name: release
+
+# v で始まるタグ（v0.1.0 など）を push すると、macOS（Apple Silicon）と Windows（x64）の zip を作り、
+# GitHub のリリースの下書きに付ける（docs/DECISIONS.md D41・D42）。公開は、人が下書きを確かめてから GitHub の画面で行う。
+# タグは Cargo.toml の版と同じにする（違えば止まる）。
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        # macos-latest は Apple Silicon（arm64）、windows-latest は x64 の機械。zip の名前は機械の CPU から付く。
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: タグと版が合うことを確かめる
+        shell: bash
+        run: |
+          version=$(cargo pkgid -p memo-app | sed 's/.*[#@]//')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::タグ $GITHUB_REF_NAME と Cargo.toml の版 $version が違う"
+            exit 1
+          fi
+      - run: cargo test --workspace --locked
+      - name: ビルド（macOS。.app バンドルにする）
+        if: runner.os == 'macOS'
+        run: scripts/make-app.sh
+      - name: ビルド（Windows）
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked -p memo-app
+      - name: zip にまとめる
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          zip=$("$py" scripts/package.py | tail -n 1)
+          "$py" -m zipfile -l "$zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.os }}
+          path: target/dist/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: リリースの下書きを作る
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.zip \
+            --draft \
+            --title "Shitagaki ${GITHUB_REF_NAME#v}" \
+            --notes-file .github/release-notes.md

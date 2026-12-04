@@ -169,6 +169,11 @@ impl AppMenu {
                 APP_NAME,
                 true,
                 &[
+                    &PredefinedMenuItem::about(
+                        Some(&format!("{APP_NAME} について")),
+                        Some(about_metadata()),
+                    ),
+                    &PredefinedMenuItem::separator(),
                     &PredefinedMenuItem::services(Some("サービス")),
                     &PredefinedMenuItem::separator(),
                     &PredefinedMenuItem::hide(Some(&format!("{APP_NAME} を隠す"))),
@@ -200,6 +205,13 @@ impl AppMenu {
             #[cfg(target_os = "macos")]
             window.set_as_windows_menu_for_nsapp();
             submenus.push(window);
+        }
+        // macOS の「Shitagaki について」はアプリのメニューに置く（上）。
+        if cfg!(target_os = "windows") {
+            let help = Submenu::with_items(label("ヘルプ", 'H'), true, &[&item(Command::About)])
+                .expect("メニューを作れません");
+            let _ = bar.append(&help);
+            submenus.push(help);
         }
 
         let context = Menu::new();
@@ -322,6 +334,7 @@ fn edit_items() -> Vec<Box<dyn IsMenuItem>> {
 
 fn item(command: Command) -> MenuItem {
     let quit = format!("{APP_NAME} を終了");
+    let about = format!("{APP_NAME} について");
     let (text, key) = match command {
         Command::NewTab => ("新しいタブ", 'T'),
         Command::Open => ("開く…", 'O'),
@@ -357,6 +370,7 @@ fn item(command: Command) -> MenuItem {
         Command::ZoomReset => ("既定のサイズに戻す", 'D'),
         Command::NextTab => ("次のタブ", 'N'),
         Command::PrevTab => ("前のタブ", 'P'),
+        Command::About => (about.as_str(), 'A'),
     };
     // 文字コードと改行の名前には、Alt キーの印を付けない（同じ文字が多い）。
     let text = if key == ' ' {
@@ -365,6 +379,18 @@ fn item(command: Command) -> MenuItem {
         label(text, key)
     };
     MenuItem::with_id(command.id(), text, true, accelerator(command))
+}
+
+/// macOS の「Shitagaki について」に出す内容。OS 標準のパネルが、.app のアイコンと一緒に出す。
+fn about_metadata() -> muda::AboutMetadata {
+    muda::AboutMetadata {
+        name: Some(APP_NAME.to_owned()),
+        version: Some(crate::VERSION.to_owned()),
+        // 版の後ろの括弧書き（ビルド番号）。空にすると出さない（指定しないと Info.plist の CFBundleVersion を出し、版が 2 度並ぶ）。
+        short_version: Some(String::new()),
+        copyright: Some(crate::COPYRIGHT.to_owned()),
+        ..Default::default()
+    }
 }
 
 /// 項目に表示するショートカット（docs/SPEC.md「ショートカット」）。

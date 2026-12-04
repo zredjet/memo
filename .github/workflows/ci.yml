@@ -25,6 +25,42 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release -p memo-app
+      # exe にバージョン情報、マニフェスト、アイコンが入ったことを、Windows の仕組みで読み出して確かめる（docs/DECISIONS.md D42・D43）。
+      - name: exe のリソース（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-Item target\release\shitagaki.exe
+          $info = $exe.VersionInfo
+          $info | Format-List FileDescription, ProductName, ProductVersion, FileVersion, LegalCopyright, OriginalFilename, Language
+          $version = (cargo pkgid -p memo-app) -replace '.*[#@]', ''
+          $fixed = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
+          if ($info.ProductName -ne 'Shitagaki' -or $info.ProductVersion -ne $version -or $fixed -ne "$version.0") {
+            throw "バージョン情報が違う（$fixed）"
+          }
+          $mt = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\mt.exe' | Sort-Object FullName | Select-Object -Last 1
+          & $mt.FullName -nologo "-inputresource:$($exe.FullName);#1" "-out:$env:RUNNER_TEMP\manifest.xml"
+          if ($LASTEXITCODE -ne 0) { throw 'マニフェストを取り出せない' }
+          $manifest = Get-Content -Raw "$env:RUNNER_TEMP\manifest.xml"
+          $manifest
+          if ($manifest -notmatch 'PerMonitorV2') { throw 'マニフェストが違う' }
+          # アイコンの組（RT_GROUP_ICON の 1 番）を、exe をデータとして読み込んで探す。
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Resources {
+              [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
+              public static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+              [DllImport("kernel32", SetLastError = true)]
+              public static extern IntPtr FindResourceW(IntPtr module, IntPtr name, IntPtr type);
+              [DllImport("kernel32", SetLastError = true)]
+              public static extern uint SizeofResource(IntPtr module, IntPtr info);
+          }
+          '@
+          $module = [Resources]::LoadLibraryExW($exe.FullName, [IntPtr]::Zero, 2)
+          $group = [Resources]::FindResourceW($module, [IntPtr]1, [IntPtr]14)
+          if ($group -eq [IntPtr]::Zero) { throw 'アイコンが入っていない' }
+          "アイコンの組: $([Resources]::SizeofResource($module, $group)) バイト"
       # Windows の実機確認用。ここから exe を取って docs/PLAN.md の手動確認を行う。
       - uses: actions/upload-artifact@v4
         with:
@@ -86,6 +122,19 @@ jobs:
           open -g -a "$app" "$dir/b.txt"
           wait_tabs "a.txt b.txt"
           pkill -f Shitagaki.app/Contents/MacOS/shitagaki
+      # 配る zip（scripts/package.py。リリースのワークフローと同じ）を作り、中身を確かめる。macOS は .app の署名が
+      # zip を通っても壊れないこと（Finder で開くのと同じ ditto で展開）も確かめる。
+      - name: 配る zip
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          zip=$("$py" scripts/package.py | tail -n 1)
+          "$py" -m zipfile -l "$zip"
+          if [ "$RUNNER_OS" = macOS ]; then
+            dir=$(mktemp -d)
+            ditto -x -k "$zip" "$dir"
+            codesign --verify --deep --strict "$dir"/*/Shitagaki.app
+          fi
       # ファイルを引数で渡して起動し、全部読めたことを確かめる（エクスプローラーで exe にドラッグしたときと同じ経路）。
       - name: 計測モード（引数のファイルの読み込みの確認を兼ねる）
         timeout-minutes: 10
