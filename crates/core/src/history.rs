@@ -1,6 +1,6 @@
 //! 元に戻す／やり直すの履歴（docs/DECISIONS.md D5、D22）。
 //!
-//! 編集の中身は画面側（cosmic-text の変更記録）から、行の番号と行内のバイト位置で受け取る。
+//! 編集の内容は画面側（cosmic-text の変更記録）から、行の番号と行内のバイト位置で受け取る。
 //! ここで決めるのは、どの編集を 1 回の取り消しにまとめるか、保存した状態に戻ったか、履歴がどれだけメモリを使ってよいか。
 //! 時刻は引数で受ける（時計に依存しない）。
 
@@ -35,7 +35,7 @@ pub struct Edit {
     pub insert: bool,
 }
 
-/// 1 回の取り消しで戻す編集の並び。前から順に当てたもの。
+/// 1 回の取り消しで戻す編集の並び。前から順に適用したもの。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Change {
     pub edits: Vec<Edit>,
@@ -60,7 +60,7 @@ impl Change {
         edits + size_of::<Change>()
     }
 
-    /// 続けて行った編集を後ろに足す。直前の編集と隣り合っていれば 1 つにする。
+    /// 続けて行った編集を後ろに追加する。直前の編集と隣り合っていれば 1 つにする。
     fn append(&mut self, next: Change) {
         for edit in next.edits {
             match self.edits.last_mut() {
@@ -76,7 +76,7 @@ impl Change {
                     last.text = text;
                     last.start = edit.start;
                 }
-                // Delete キーで前へ消した分などは、位置を求め直さずにそのまま並べる。
+                // Delete キーで前へ消した編集などは、位置を再計算せずにそのまま並べる。
                 _ => self.edits.push(edit),
             }
         }
@@ -98,7 +98,7 @@ pub enum Kind {
 pub struct History {
     undo: VecDeque<Change>,
     redo: Vec<Change>,
-    /// 最後の記録に続けてまとめてよい編集の種類と、最後に足した時刻。
+    /// 最後の記録に続けてまとめてよい編集の種類と、最後に追加した時刻。
     open: Option<(Kind, u64)>,
     /// 両方の並びが持つ大きさの合計（`Change::bytes`）。
     bytes: usize,
@@ -214,7 +214,7 @@ impl History {
         self.bytes
     }
 
-    /// 上限を超えた分を古いものから捨てる。最後の 1 回分は残す。
+    /// 上限を超えた履歴を古いものから捨てる。最後の 1 回分は残す。
     fn trim(&mut self) {
         while self.bytes > LIMIT_BYTES && self.undo.len() > 1 {
             if let Some(oldest) = self.undo.pop_front() {
@@ -319,7 +319,7 @@ mod tests {
         history.record(delete(0, 0, 1, "a"), Kind::Deleting, 0);
         history.record(delete(0, 0, 1, "b"), Kind::Deleting, 1);
         let undone = undo(&mut history).unwrap();
-        // 後から消した分を先に戻す。
+        // 後から消した文字を先に戻す。
         let mut expected = Change {
             edits: [delete(0, 0, 1, "a"), delete(0, 0, 1, "b")]
                 .into_iter()
@@ -407,7 +407,7 @@ mod tests {
         history.record(insert(0, 0, "abc"), Kind::Typing, 0);
         let one = history.bytes();
         history.record(insert(0, 3, "def"), Kind::Typing, 1);
-        assert_eq!(history.bytes(), one + 3, "まとめた分は文字列だけ増える");
+        assert_eq!(history.bytes(), one + 3, "まとめた編集は文字列だけ増える");
         undo(&mut history);
         assert_eq!(history.bytes(), one + 3, "取り消しても大きさは変わらない");
         history.record(insert(0, 0, "z"), Kind::Other, 2);

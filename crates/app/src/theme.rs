@@ -35,7 +35,7 @@ pub struct Theme {
     pub primary: Color,
     /// 選択中のタブの名前と下線。
     pub primary_text: Color,
-    /// 文字の選択範囲。Aizome に無いので、このアプリで足したトークン（docs/DESIGN.md）。
+    /// 文字の選択範囲。Aizome に無いので、このアプリで追加したトークン（docs/DESIGN.md）。
     pub selection: Color,
     /// キーボードの入力先になっている入力欄の枠（検索バー）。
     pub focus: Color,
@@ -104,7 +104,7 @@ mod tests {
 
     /// OS に必ず入っている和文の書体が選ばれること（docs/PLAN.md M0）。
     /// 先頭の IBM Plex Sans JP は同梱しないが、ユーザーが入れていればそちらが選ばれてよい。
-    /// Linux は書体の入り方が環境ごとに違うので確かめない。
+    /// Linux は書体の入り方が環境ごとに違うので確認しない。
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     fn picks_the_os_japanese_family() {
@@ -122,7 +122,7 @@ mod tests {
     }
 
     /// Aizome の基準: 文字は置かれる面に対して 4.5:1 以上、操作の手がかりは 3:1 以上。
-    /// 色を変えたり、新しい組み合わせで使ったりしたら、ここに足す。
+    /// 色を変えたり、新しい組み合わせで使ったりしたら、ここに追加する。
     #[test]
     fn text_meets_aizome_contrast_in_both_themes() {
         for (name, theme) in [("light", &LIGHT), ("dark", &DARK)] {

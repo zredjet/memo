@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  macOS の .app バンドルの Info.plist（docs/DECISIONS.md D39）。scripts/make-app.sh が、版の欄の印を Cargo.toml の版に置き換えて使う。
+  macOS の .app バンドルの Info.plist（docs/DECISIONS.md D39）。scripts/make-app.sh が、バージョン欄のプレースホルダーを Cargo.toml のバージョンに置き換えて使う。
   CFBundleDocumentTypes: Finder の「このアプリケーションで開く」と Dock へのドロップで受け付けるファイルの種類。
   テキスト（public.text。プレーンテキスト、ソースコード、CSV、JSON などを含む）だけにする。
   LSHandlerRank を Alternate にして、ほかのアプリの代わりに既定のアプリにはならないようにする。
   LSMinimumSystemVersion: 配る対象は macOS 13 以降（docs/DECISIONS.md D41）。
   NSHumanReadableCopyright: Finder の「情報を見る」に出る（crates/app/src/main.rs の COPYRIGHT と同じ文）。
-  CFBundleIconFile: Contents/Resources/Shitagaki.icns（crates/app/icons/ から写す。scripts/make-icons.py が作る。D43）。
+  CFBundleIconFile: Contents/Resources/Shitagaki.icns（crates/app/icons/ からコピーする。scripts/make-icons.py が作る。D43）。
 -->
 <plist version="1.0">
 <dict>

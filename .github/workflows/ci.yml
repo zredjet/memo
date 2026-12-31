@@ -25,7 +25,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release -p memo-app
-      # exe にバージョン情報、マニフェスト、アイコンが入ったことを、Windows の仕組みで読み出して確かめる（docs/DECISIONS.md D42・D43）。
+      # exe にバージョン情報、マニフェスト、アイコンが入ったことを、Windows の仕組みで読み出して確認する（docs/DECISIONS.md D42・D43）。
       - name: exe のリソース（Windows）
         if: runner.os == 'Windows'
         shell: pwsh
@@ -85,7 +85,7 @@ jobs:
             echo "== ${f:-空}"
             scripts/measure-mem.sh $f
           done
-      # Windows PowerShell 5.1 で動かし、スクリプトが読めること（BOM 付き UTF-8）も確かめる。
+      # Windows PowerShell 5.1 で動かし、スクリプトが読めること（BOM 付き UTF-8）も確認する。
       - name: メモリ（Windows）
         if: runner.os == 'Windows'
         timeout-minutes: 5
@@ -96,7 +96,7 @@ jobs:
           Write-Output "== 10mb"; scripts\measure-mem.ps1 testdata\10mb.txt
       # .app バンドルを作り、OS からファイルを渡す（Finder の「このアプリケーションで開く」や Dock へのドロップと同じ
       # Apple Event の経路。docs/DECISIONS.md D39）。起動していないとき（空の無題タブを置き換える。D40）と、
-      # 起動しているときの両方で、タブに開いたことを session.json で確かめる。計測モードのビルドより前に行う。
+      # 起動しているときの両方で、タブに開いたことを session.json で確認する。計測モードのビルドより前に行う。
       - name: バンドルと OS から開くファイル（macOS）
         if: runner.os == 'macOS'
         timeout-minutes: 5
@@ -122,8 +122,8 @@ jobs:
           open -g -a "$app" "$dir/b.txt"
           wait_tabs "a.txt b.txt"
           pkill -f Shitagaki.app/Contents/MacOS/shitagaki
-      # 配る zip（scripts/package.py。リリースのワークフローと同じ）を作り、中身を確かめる。macOS は .app の署名が
-      # zip を通っても壊れないこと（Finder で開くのと同じ ditto で展開）も確かめる。
+      # 配る zip（scripts/package.py。リリースのワークフローと同じ）を作り、内容を確認する。macOS は .app の署名が
+      # zip を通っても壊れないこと（Finder で開くのと同じ ditto で展開）も確認する。
       - name: 配る zip
         shell: bash
         run: |
@@ -135,7 +135,7 @@ jobs:
             ditto -x -k "$zip" "$dir"
             codesign --verify --deep --strict "$dir"/*/Shitagaki.app
           fi
-      # ファイルを引数で渡して起動し、全部読めたことを確かめる（エクスプローラーで exe にドラッグしたときと同じ経路）。
+      # ファイルを引数で渡して起動し、全部読めたことを確認する（エクスプローラーで exe にドラッグしたときと同じ経路）。
       - name: 計測モード（引数のファイルの読み込みの確認を兼ねる）
         timeout-minutes: 10
         shell: bash

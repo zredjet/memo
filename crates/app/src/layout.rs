@@ -20,7 +20,7 @@ pub fn step_zoom(zoom: u16, steps: i32) -> u16 {
     ZOOM_STEPS[to as usize]
 }
 
-/// マウスが乗っている場所。変わったときだけ描き直す。
+/// マウスが乗っている場所。変わったときだけ再描画する。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Hover {
     None,

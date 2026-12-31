@@ -3,7 +3,7 @@
   Windows の exe に入れるマニフェスト（docs/DECISIONS.md D42）。crates/app/build.rs が .res に入れてリンカーに渡す。
   - supportedOS: Windows 10 / 11 向けに作ったことを示す（ない場合、OS は古いアプリとして扱い、一部の API の結果を変える）。
   - dpiAware / dpiAwareness: モニターごとの倍率に合わせて自分で描く（Per-Monitor V2）。winit も起動時に同じ指定をするが、
-    マニフェストなら、イベントループを作る前に出すダイアログ（二重起動の知らせ）から効く。
+    マニフェストなら、イベントループを作る前に出すダイアログ（二重起動の通知）から効く。
   - Common Controls 6: メッセージダイアログ（rfd）のボタンなどを、今の Windows の見た目で出す。
   - requestedExecutionLevel: 管理者の権限を求めない。
 -->

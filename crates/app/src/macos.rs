@@ -2,9 +2,9 @@
 //!
 //! OS は開くファイルを Apple Event で送り、AppKit はそれを NSApplication のデリゲートの `application:openURLs:` に渡す。
 //! デリゲートは winit が置いたもの（`WinitApplicationDelegate`）で、ほかのものに替えると winit が止まる
-//! （winit 0.30 はデリゲートが自分のものであることを確かめて、違えばパニックする）。
-//! winit のデリゲートはこのメソッドを持たないので、そのクラスにメソッドを 1 つ足す。
-//! 依存クレートを足さないため（ユーザーの判断）、Objective-C のランタイムの関数を直接呼ぶ。
+//! （winit 0.30 はデリゲートが自分のものであることを確認して、違えばパニックする）。
+//! winit のデリゲートはこのメソッドを持たないので、そのクラスにメソッドを 1 つ追加する。
+//! 依存クレートを追加しないため（ユーザーの判断）、Objective-C のランタイムの関数を直接呼ぶ。
 //!
 //! アプリが動いていないときは、OS がアプリを起動してから送る。届くのは、ウィンドウを作る前のことがある
 //! （`App::on_open_request` はウィンドウが無くても動く）。
@@ -65,7 +65,7 @@ unsafe fn add_method() -> Result<(), &'static str> {
             return Err("NSApplication にデリゲートがありません");
         }
         let imp: unsafe extern "C" fn(Id, Sel, Id, Id) = open_urls;
-        // 型の印: 戻り値なし（v）、self（@）、_cmd（:）、NSApplication（@）、NSArray<NSURL>（@）。
+        // 型の記号: 戻り値なし（v）、self（@）、_cmd（:）、NSApplication（@）、NSArray<NSURL>（@）。
         let added = class_addMethod(
             object_getClass(delegate),
             sel(c"application:openURLs:"),
@@ -79,7 +79,7 @@ unsafe fn add_method() -> Result<(), &'static str> {
     Ok(())
 }
 
-/// `-[WinitApplicationDelegate application:openURLs:]`（足したメソッド）。AppKit がメインスレッドで呼ぶ。
+/// `-[WinitApplicationDelegate application:openURLs:]`（追加したメソッド）。AppKit がメインスレッドで呼ぶ。
 unsafe extern "C" fn open_urls(_this: Id, _cmd: Sel, _application: Id, urls: Id) {
     // SAFETY: AppKit が渡す `urls` は NSArray<NSURL>。
     let paths = unsafe { file_paths(urls) };
@@ -103,7 +103,7 @@ unsafe fn file_paths(urls: Id) -> Vec<PathBuf> {
             if url.is_null() || send0::<i8>(url, c"isFileURL") == 0 {
                 continue;
             }
-            // 返る文字列は自動解放される。AppKit がこのメソッドを呼ぶときのプールが空になる前に写し取る。
+            // 返る文字列は自動解放される。AppKit がこのメソッドを呼ぶときのプールが空になる前にコピーを取る。
             let path: *const c_char = send0(url, c"fileSystemRepresentation");
             if !path.is_null() {
                 let bytes = CStr::from_ptr(path).to_bytes();

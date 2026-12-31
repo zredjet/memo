@@ -1,4 +1,4 @@
-// ツールキットを使わず、ウィンドウの中身をすべて自前で描く。
+// ツールキットを使わず、ウィンドウの内容をすべて自前で描く。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(feature = "bench")]
@@ -54,8 +54,8 @@ use tab::Tab;
 use tabbar::{Marks, Strip};
 use theme::Theme;
 
-/// アプリの版（Cargo.toml のワークスペースの版）。「Shitagaki について」に出す。
-/// .app の Info.plist（`scripts/make-app.sh`）と exe のバージョン情報（`build.rs`）も、同じ版から作る。
+/// アプリのバージョン（Cargo.toml のワークスペースのバージョン）。「Shitagaki について」に出す。
+/// .app の Info.plist（`scripts/make-app.sh`）と exe のバージョン情報（`build.rs`）も、同じバージョンから作る。
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 著作権の表示（LICENSE と同じ）。Info.plist と `build.rs` にも同じ文がある。
 const COPYRIGHT: &str = "Copyright (c) 2026 zredjet";
@@ -98,7 +98,7 @@ enum UserEvent {
     Menu(muda::MenuId),
     /// I/O ワーカーが結果を送った（`store::Store`）。
     Io,
-    /// 2 つ目の起動（`memo_core::instance`）か、macOS の Finder や Dock（`macos`）が、ファイルを開くよう頼んできた。
+    /// 2 つ目の起動（`memo_core::instance`）か、macOS の Finder や Dock（`macos`）が、ファイルを開くよう依頼してきた。
     /// 空ならウィンドウを前に出すだけ。
     Open(Vec<PathBuf>),
 }
@@ -146,7 +146,7 @@ struct App {
     store: Option<Store>,
     /// 最大化していないときのウィンドウの位置と大きさ。起動時はセッションから読んだもの。
     window_geometry: Option<WindowRecord>,
-    /// 描き終えた後で知らせること（起動時の復元で見つけた問題、本文を読んだときの文字コードの問題）。`about_to_wait` で出す。
+    /// 描き終えた後で通知すること（起動時の復元で見つけた問題、本文を読んだときの文字コードの問題）。`about_to_wait` で出す。
     notices: Vec<String>,
     /// 「終了」を選んだ。イベントを 1 つ処理し終えたら、書き込んでからイベントループを止める。
     quit_requested: bool,
@@ -154,7 +154,7 @@ struct App {
     shut_down: bool,
     /// 起動した時刻。入力をまとめるかどうかと、自動保存の期限を、ここからの経過時間で決める。
     started: Instant,
-    /// 開発用: `MEMO_BACKGROUND=1` で起動した。ファイルを開くよう頼まれても、ウィンドウを前に出さない（`main` の同じ指定を参照）。
+    /// 開発用: `MEMO_BACKGROUND=1` で起動した。ファイルを開くよう依頼されても、ウィンドウを前に出さない（`main` の同じ指定を参照）。
     background: bool,
     #[cfg(feature = "bench")]
     bench_keys: Option<usize>,
@@ -163,7 +163,7 @@ struct App {
 }
 
 impl App {
-    /// 前回のタブを戻し（本文はまだ読まない）、引数のファイルを足す。
+    /// 前回のタブを戻し（本文はまだ読まない）、引数のファイルを追加する。
     fn new(paths: Vec<PathBuf>, store: Option<Store>) -> Self {
         let fonts = FontSystem::new();
         let attrs = theme::attrs(theme::pick_family(&fonts));
@@ -372,7 +372,7 @@ impl App {
             doc.set_view(&mut self.fonts, metrics, area, wrap);
             return;
         }
-        // 読んだ後に知らせること（文字コードの判定に自信が無い、読めないバイトがあった、読めなかった）。
+        // 読んだ後に通知すること（文字コードの判定に自信が無い、読めないバイトがあった、読めなかった）。
         let mut notice = None;
         let lines = match &tab.source {
             Source::File(path) => match files::open_text(path, &self.attrs, tab.load_encoding) {
@@ -392,7 +392,7 @@ impl App {
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     // まだ無いファイル（引数で新しい名前を渡した）は、空の本文で開く。保存すると作る。
-                    // 前に読んだファイルが消えていたら、そのことを知らせる（docs/SPEC.md F9）。
+                    // 前に読んだファイルが消えていたら、そのことを通知する（docs/SPEC.md F9）。
                     if tab.file_stamp.is_some() && !tab.missing {
                         tab.missing = true;
                         notice = Some(format!(
@@ -405,7 +405,7 @@ impl App {
                     doc::empty_lines(&self.attrs)
                 }
                 Err(error) => {
-                    // 空の本文で開くと、保存したときにファイルを空で上書きしてしまう。開かずに知らせる。
+                    // 空の本文で開くと、保存したときにファイルを空で上書きしてしまう。開かずに通知する。
                     eprintln!("{}: {error}", path.display());
                     if !tab.load_failed {
                         tab.load_failed = true;
@@ -428,7 +428,7 @@ impl App {
                 match read {
                     Ok((lines, _)) => lines,
                     Err(error) => {
-                        // 空の本文で開くと、次の自動保存でバックアップを空で上書きしてしまう。開かずに知らせる。
+                        // 空の本文で開くと、次の自動保存でバックアップを空で上書きしてしまう。開かずに通知する。
                         eprintln!("{}: {error}", path.display());
                         if !tab.load_failed {
                             tab.load_failed = true;
@@ -463,7 +463,7 @@ impl App {
         tab.load_failed = false;
         tab.doc = Some(doc);
         if let Some(notice) = notice {
-            // 本文を描いてから知らせる（`about_to_wait`）。起動直後に、何も描いていないウィンドウの上に出さない。
+            // 本文を描いてから通知する（`about_to_wait`）。起動直後に、何も描いていないウィンドウの上に出さない。
             self.notices.push(notice);
         }
     }
@@ -475,12 +475,12 @@ impl App {
         if index != self.active {
             // 離れるタブの未保存の編集を、期限を待たずにバックアップへ書き始める（docs/SPEC.md F3）。
             // 書き終わるのは待たない（1MB で約 27ms。fsync が大半）。本文はメモリに残るので失われない。
-            // 本文を手放すときは、書き終わるまで待つ（`App::release_doc`）。
+            // 本文を解放するときは、書き終わるまで待つ（`App::release_doc`）。
             self.write_now(self.active);
             if let Some(doc) = self.tabs[self.active].doc.as_mut() {
                 doc.drop_layout();
             }
-            // 検索バーの知らせ（見つからない、置換した件数）は、離れるタブのこと。
+            // 検索バーの通知（見つからない、置換した件数）は、離れるタブのこと。
             self.find.message = None;
         }
         self.active = index;
@@ -499,7 +499,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// マウスの位置から `hover` を求め直す。変わったら描き直す。
+    /// マウスの位置から `hover` を再計算する。変わったら再描画する。
     fn refresh_hover(&mut self) {
         let (x, y) = self.pointer;
         let hover = match self.layout() {
@@ -530,7 +530,7 @@ impl App {
         self.activate(self.tabs.len() - 1);
     }
 
-    /// タブを閉じる。未保存の変更があれば、先に確かめる。
+    /// タブを閉じる。未保存の変更があれば、先に確認する。
     fn close_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
@@ -589,7 +589,7 @@ impl App {
         }
     }
 
-    /// 問題を知らせる（OS 標準のメッセージダイアログ）。
+    /// 問題を通知する（OS 標準のメッセージダイアログ）。
     fn alert(&self, message: &str) {
         let mut dialog = rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Warning)
@@ -601,7 +601,7 @@ impl App {
         dialog.show();
     }
 
-    /// 「Shitagaki について」（macOS 以外）。名前、版、著作権、ライセンスの置き場所を出す。
+    /// 「Shitagaki について」（macOS 以外）。名前、バージョン、著作権、ライセンスの置き場所を出す。
     fn show_about(&self) {
         let mut dialog = rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Info)
@@ -633,7 +633,7 @@ impl App {
         self.started.elapsed().as_millis() as u64
     }
 
-    /// アクティブなタブの本文を操作する。本文が変わったら、未保存の印と自動保存を合わせる（`text_changed`）。
+    /// アクティブなタブの本文を操作する。本文が変わったら、未保存マークと自動保存を合わせる（`text_changed`）。
     /// `operation` の 3 つ目の引数は、起動からの経過時間（ミリ秒）。
     fn with_doc(&mut self, operation: impl FnOnce(&mut Doc, &mut FontSystem, u64)) {
         let now_ms = self.now_ms();
@@ -677,7 +677,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 2 つ目の起動から頼まれたファイルを開き、ウィンドウを前に出す。
+    /// 2 つ目の起動から依頼されたファイルを開き、ウィンドウを前に出す。
     fn on_open_request(&mut self, paths: Vec<PathBuf>) {
         if let Some(index) = self.open_paths(paths) {
             self.activate(index);
@@ -749,7 +749,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CloseRequested => self.shutdown(event_loop),
             // ほかのアプリへ移った。未保存の編集をすぐに書く（docs/SPEC.md F3）。
             WindowEvent::Focused(false) => self.flush(None),
-            // 戻ってきた。ほかのアプリでファイルが変えられていないかを確かめる（docs/SPEC.md F9）。
+            // 戻ってきた。ほかのアプリでファイルが変えられていないかを確認する（docs/SPEC.md F9）。
             WindowEvent::Focused(true) => self.check_external(),
             // ウィンドウへのドラッグ＆ドロップ（docs/SPEC.md F2）。複数のファイルは 1 つずつ届く。
             WindowEvent::DroppedFile(path) => {
@@ -847,7 +847,7 @@ impl ApplicationHandler<UserEvent> for App {
         if self.shut_down {
             return;
         }
-        // 知らせることがあれば、描き終えたここで出す（起動時の復元、本文を読んだとき）。
+        // 通知することがあれば、描き終えたここで出す（起動時の復元、本文を読んだとき）。
         for notice in std::mem::take(&mut self.notices) {
             self.alert(&notice);
         }
@@ -874,7 +874,7 @@ impl App {
     /// 前回のウィンドウの位置と大きさ。画面の外になる位置は使わず、画面より大きくしない。
     ///
     /// 位置は、ウィンドウを作った後に `set_outer_position` で置く（返す値の 2 つ目）。`with_position` は macOS では
-    /// 中身の左上、Windows では枠の左上を指し、保存した `outer_position`（どちらも枠の左上）と合わないため。
+    /// 内容の左上、Windows では枠の左上を指し、保存した `outer_position`（どちらも枠の左上）と合わないため。
     /// 置き直すまで見せないよう、そのときは見えない状態で作る。
     fn window_attributes(
         &self,
@@ -986,8 +986,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut builder = EventLoop::<UserEvent>::with_user_event();
     // 開発用: `MEMO_BACKGROUND=1` を付けて起動すると、起動したときに前に出ない（ほかのアプリで作業している人の入力を奪わずに、
-    // 画面操作の道具で確かめるため）。macOS だけ（winit の起動時の前面化を切る。Windows には同じ指定が無い）。
-    // ファイルを開くよう頼まれたときに前に出さないのは、どの OS でも（`App::background`）。
+    // 画面操作ツールで確認するため）。macOS だけ（winit の起動時の前面化を切る。Windows には同じ指定が無い）。
+    // ファイルを開くよう依頼されたときに前に出さないのは、どの OS でも（`App::background`）。
     #[cfg(target_os = "macos")]
     if std::env::var_os("MEMO_BACKGROUND").is_some() {
         use winit::platform::macos::EventLoopBuilderExtMacOS;

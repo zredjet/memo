@@ -28,7 +28,7 @@ impl Pos {
 pub struct Found {
     pub line: usize,
     pub range: Range<usize>,
-    /// 本文の端まで探して、反対の端から探し直して見つけた（次へなら末尾から先頭へ、前へなら先頭から末尾へ）。
+    /// 本文の端まで探して、反対の端から再検索して見つけた（次へなら末尾から先頭へ、前へなら先頭から末尾へ）。
     pub wrapped: bool,
 }
 
@@ -93,14 +93,14 @@ impl Query {
             if found.start >= before {
                 break;
             }
-            // 次は、見つけた箇所の 1 文字後ろから（重なり合う一致も拾う）。
+            // 次は、見つけた箇所の 1 文字後ろから（重なり合う一致も検出する）。
             from = found.start + line[found.start..].chars().next().map_or(1, char::len_utf8);
             last = Some(found);
         }
         last
     }
 
-    /// `text` 全体が 1 つの一致か（「置換」で、選択範囲が探している文字列かを確かめる）。
+    /// `text` 全体が 1 つの一致か（「置換」で、選択範囲が探している文字列かを確認する）。
     pub fn matches(&self, text: &str) -> bool {
         self.find_in(text, 0)
             .is_some_and(|found| found == (0..text.len()))
@@ -224,7 +224,7 @@ pub fn fold(c: char) -> char {
     if c.is_ascii() {
         return c.to_ascii_lowercase();
     }
-    // かな・漢字には大文字と小文字の別が無い。表を引かずに済ませる（日本語の本文で速くなる。テストで全文字と照らし合わせる）。
+    // かな・漢字には大文字と小文字の別が無い。表を引かずに済ませる（日本語の本文で速くなる。テストで全文字と照合する）。
     if ('\u{3040}'..='\u{9fff}').contains(&c) {
         return c;
     }
@@ -236,7 +236,7 @@ pub fn fold(c: char) -> char {
 }
 
 /// 大文字と小文字の別が無い文字か。これだけでできた文字列は、区別しないときも完全一致で探せる
-/// （ほかの文字を `fold` してこの文字になることは無い。テストで全文字を確かめる）。
+/// （ほかの文字を `fold` してこの文字になることは無い。テストで全文字を確認する）。
 fn caseless(c: char) -> bool {
     if c.is_ascii() {
         return !c.is_ascii_alphabetic();
@@ -399,13 +399,13 @@ mod tests {
         assert_eq!(out, "bba");
         assert_eq!(query.replace_in("xyz", "b", &mut out, &mut ranges), 0);
         assert!(out.is_empty() && ranges.is_empty());
-        // 置き換える文字列に探す文字列が入っていても、作った行は探し直さない。
+        // 置き換える文字列に探す文字列が入っていても、作った行は再検索しない。
         let query = Query::new("a", true).unwrap();
         assert_eq!(query.replace_in("aXa", "aa", &mut out, &mut ranges), 2);
         assert_eq!(out, "aaXaa");
     }
 
-    /// `fold` の速い道（ASCII、かな・漢字）が、表を引いた結果と同じであること。全文字で確かめる。
+    /// `fold` の高速な経路（ASCII、かな・漢字）が、表を引いた結果と同じであること。全文字で確認する。
     #[test]
     fn fold_matches_to_lowercase_for_every_char() {
         for c in (0..=0x10ffff).filter_map(char::from_u32) {
@@ -444,7 +444,7 @@ mod tests {
         const PHRASES: [&str; 4] = [
             "自動保存とタブ復元の確認用の行です。The quick brown fox jumps over 42 lazy dogs.",
             "メモ帳の本文：ひらがな、カタカナ、漢字（藍・墨）を含む。Lorem ipsum dolor sit amet.",
-            "改行コードは LF、文字コードは UTF-8。省メモリで軽快に動くことを確かめる 0123456789",
+            "改行コードは LF、文字コードは UTF-8。省メモリで軽快に動くことを確認する 0123456789",
             "見えている行だけを整形する。cosmic-text + softbuffer + winit / Rust 1.x build #7",
         ];
         let mut lines = Vec::new();

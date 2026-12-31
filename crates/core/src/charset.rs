@@ -6,8 +6,8 @@
 //! - 読み込み: `Decoded`（読みながら UTF-8 にする `Read`）を、`textfile` の行の分け方に通す（`read_lines`）。
 //! - 判定: BOM があればそれで決める。無ければ全体が UTF-8 として正しいかを見る。正しくなければ、chardetng の推定と、
 //!   Shift_JIS・EUC-JP として化けずに読めるかを合わせて決める（`detect`）。
-//! - 保存: 書き始める前に、全文がその文字コードで表せるかを確かめる（`find_unencodable`）。表せない文字があれば、
-//!   ファイルに触れずに知らせる（黙って置き換えない）。それから、元のファイルをその場で上書きする（`save`。Q9 → D34）。
+//! - 保存: 書き始める前に、全文がその文字コードで表せるかを確認する（`find_unencodable`）。表せない文字があれば、
+//!   ファイルに触れずに通知する（黙って置き換えない）。それから、元のファイルをその場で上書きする（`save`。Q9 → D34）。
 
 use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
@@ -23,7 +23,7 @@ use crate::textfile::{self, LineEnd, ReadSummary};
 /// 読み書きの単位。
 const CHUNK: usize = 64 * 1024;
 /// chardetng に渡すのは先頭のここまで。全体を渡すと 10MB で数百 ms かかる（docs/M3-RESULTS.md）。
-/// 化けずに読めるかは、全体で確かめる（`Probe`）。
+/// 化けずに読めるかは、全体で確認する（`Probe`）。
 const GUESS_BYTES: usize = 1024 * 1024;
 
 impl Encoding {
@@ -77,7 +77,7 @@ impl Eol {
 pub struct Detection {
     pub encoding: Encoding,
     /// BOM があった、UTF-8 として正しかった、または chardetng の推定と化けずに読める文字コードが一致した。
-    /// 偽なら、ユーザーに知らせる（docs/SPEC.md F5）。
+    /// 偽なら、ユーザーに通知する（docs/SPEC.md F5）。
     pub confident: bool,
 }
 
@@ -162,7 +162,7 @@ pub fn detect<R: Read + Seek>(reader: &mut R) -> io::Result<Detection> {
     })
 }
 
-/// 化けずに読めるかを確かめるための読み流し。
+/// 化けずに読めるかを確認するための読み流し。
 struct Probe {
     decoder: encoding_rs::Decoder,
     scratch: Vec<u8>,
@@ -235,7 +235,7 @@ fn read_full<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Result<usize> {
     Ok(filled)
 }
 
-/// 読みながら UTF-8 にする。BOM は取り除く。変換できないバイトは U+FFFD に置き換え、`malformed` で知らせる。
+/// 読みながら UTF-8 にする。BOM は取り除く。変換できないバイトは U+FFFD に置き換え、`malformed` で通知する。
 pub struct Decoded<R> {
     inner: R,
     decoder: encoding_rs::Decoder,
@@ -413,7 +413,7 @@ pub fn find_unencodable<'a>(
 }
 
 /// 行を `encoding` に変換して順に書き出し、書いたバイト数を返す。改行はすべて `eol` にする（最後の行には付けない）。
-/// 表せない文字に当たったら、そこで止めて `SaveError::Unencodable` を返す（先に `find_unencodable` で確かめる）。
+/// 表せない文字に当たったら、そこで止めて `SaveError::Unencodable` を返す（先に `find_unencodable` で確認する）。
 pub fn write_lines<'a, W: Write>(
     writer: W,
     lines: impl IntoIterator<Item = (&'a str, LineEnd)>,
@@ -515,10 +515,10 @@ impl<W: Write> Encoded<W> {
     }
 }
 
-/// ユーザーのファイルに、その場で上書きして保存する（Q9 → D34）。`lines` は 2 回呼ぶ（確かめる、書く）。
+/// ユーザーのファイルに、その場で上書きして保存する（Q9 → D34）。`lines` は 2 回呼ぶ（確認する、書く）。
 ///
-/// - 書き始める前に、全文が `encoding` で表せるかを確かめる。表せなければ、ファイルに触れずに `Unencodable` を返す。
-/// - ファイルを開き直さずに上書きし、余った後ろを切り詰める。ファイルの属性（ACL、拡張属性、代替データストリーム）、
+/// - 書き始める前に、全文が `encoding` で表せるかを確認する。表せなければ、ファイルに触れずに `Unencodable` を返す。
+/// - ファイルを再度開かずに上書きし、余った後ろを切り詰める。ファイルの属性（ACL、拡張属性、代替データストリーム）、
 ///   ハードリンク、作成日時はそのまま残る。シンボリックリンクは、リンク先を書き換える（リンクのまま残る）。
 /// - 書き終えたら fsync する。途中で落ちるとファイルは途中までになるので、呼び出し側は、本文をバックアップに書き終えてから呼び、
 ///   成功するまでバックアップを消さない。
@@ -835,7 +835,7 @@ mod tests {
         assert_eq!(
             fs::read(&other).unwrap(),
             b"new\n",
-            "ハードリンクの先も同じ中身"
+            "ハードリンクの先も同じ内容"
         );
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,

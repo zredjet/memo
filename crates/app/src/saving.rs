@@ -19,7 +19,7 @@ use crate::store::{self, Done, Job};
 const INACTIVE_TEXT_LIMIT: usize = 4 * 1024 * 1024;
 
 impl App {
-    /// 本文が変わった（`App::with_doc` から呼ぶ）。未保存の印と、自動保存の状態を合わせる。
+    /// 本文が変わった（`App::with_doc` から呼ぶ）。未保存マークと、自動保存の状態を合わせる。
     pub(crate) fn text_changed(&mut self, index: usize, now_ms: u64) {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
@@ -55,7 +55,7 @@ impl App {
         for index in due {
             self.start_backup(index);
         }
-        // バックアップを書いてから session.json を書く（ワーカーは頼んだ順に片付ける）。
+        // バックアップを書いてから session.json を書く（ワーカーは依頼した順に処理する）。
         self.save_session();
     }
 
@@ -84,7 +84,7 @@ impl App {
         });
     }
 
-    /// タブの本文をバックアップへ書き始める。一時ファイルへ書くところまではここで行い、確定はワーカーへ頼む。
+    /// タブの本文をバックアップへ書き始める。一時ファイルへ書くところまではここで行い、確定はワーカーへ依頼する。
     fn start_backup(&mut self, index: usize) {
         let now_ms = self.now_ms();
         let Some(store) = &self.store else { return };
@@ -151,7 +151,7 @@ impl App {
         }
     }
 
-    /// 待たずに書き、終わるまで待つ（ウィンドウが非アクティブになったとき、終了、本文を手放す前）。
+    /// 待たずに書き、終わるまで待つ（ウィンドウが非アクティブになったとき、終了、本文を解放する前）。
     /// `only` を指定したら、そのタブのバックアップだけ。どちらでも session.json は書く。
     pub(crate) fn flush(&mut self, only: Option<usize>) {
         if self.store.is_none() {
@@ -192,7 +192,7 @@ impl App {
         }
     }
 
-    /// session.json を書くよう頼む（待たない）。中身が前と同じなら書かない。
+    /// session.json を書くよう依頼する（待たない）。内容が前と同じなら書かない。
     pub(crate) fn save_session(&mut self) {
         if self.store.is_none() {
             return;
@@ -245,8 +245,8 @@ impl App {
         })
     }
 
-    /// 非アクティブなタブの本文を、最近使った順に合計 4MB まで残し、超えた分を手放す（「メモリ設計のルール」4）。
-    /// 手放したタブは、次にアクティブになったときに、元のファイルかバックアップから読み直す。取り消しの履歴は失われる。
+    /// 非アクティブなタブの本文を、最近使った順に合計 4MB まで残し、超えた本文を解放する（「メモリ設計のルール」4）。
+    /// 解放したタブは、次にアクティブになったときに、元のファイルかバックアップから再読み込みする。取り消しの履歴は失われる。
     pub(crate) fn enforce_text_limit(&mut self) {
         let mut loaded: Vec<usize> = (0..self.tabs.len())
             .filter(|&index| index != self.active && self.tabs[index].doc.is_some())
@@ -263,7 +263,7 @@ impl App {
         }
     }
 
-    /// タブの本文を手放す。ディスクから読み直せるようにしてから（未保存ならバックアップを書き終えてから）。
+    /// タブの本文を解放する。ディスクから再読み込みできるようにしてから（未保存ならバックアップを書き終えてから）。
     fn release_doc(&mut self, index: usize) {
         let releasable = |app: &App| {
             let tab = &app.tabs[index];
@@ -272,7 +272,7 @@ impl App {
         if !releasable(self) {
             self.flush(Some(index));
             if !releasable(self) {
-                // 書けなかった。読み直せないので、本文はメモリに残す。
+                // 書けなかった。再読み込みできないので、本文はメモリに残す。
                 return;
             }
         }

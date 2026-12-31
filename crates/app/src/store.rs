@@ -1,9 +1,9 @@
 //! バックアップと session.json の書き込み（docs/ARCHITECTURE.md「書き込みの順序」「スレッド」）。
 //!
-//! 本文は UI スレッドで一時ファイルへ書き（`Store::stage_backup`。本文を写した文字列を作らない）、
-//! 時間のかかる確定（fsync と rename）を I/O ワーカーで行う。ワーカーは 1 本で、頼んだ順に 1 つずつ片付けるので、
+//! 本文は UI スレッドで一時ファイルへ書き（`Store::stage_backup`。本文をコピーした文字列を作らない）、
+//! 時間のかかる確定（fsync と rename）を I/O ワーカーで行う。ワーカーは 1 本で、依頼した順に 1 つずつ処理するので、
 //! 「バックアップを書いてから session.json を書く」「session.json を書いてからバックアップを消す」の順序が保たれる。
-//! 待たずに頼む（`send`）ほか、それまでに頼んだものがすべて終わるまで待つこともできる（`wait`。タブの切り替え、終了）。
+//! 待たずに依頼する（`send`）ほか、それまでに依頼したものがすべて終わるまで待つこともできる（`wait`。タブの切り替え、終了）。
 
 use std::fs;
 use std::io;
@@ -19,7 +19,7 @@ use crate::doc::Doc;
 
 /// ワーカーへの頼みごと。
 pub enum Job {
-    /// 書いておいたバックアップを確定する。`revision` は書いた本文の版（`memo_core::autosave`）。
+    /// 書いておいたバックアップを確定する。`revision` は書いた本文のバージョン（`memo_core::autosave`）。
     Commit {
         tab: String,
         revision: u64,
@@ -29,11 +29,11 @@ pub enum Job {
     Session(Vec<u8>),
     /// バックアップを消す（タブを閉じた、本文が元に戻った）。
     RemoveBackup(String),
-    /// ここまでの頼みごとが終わったことを知らせる（`Store::wait`）。
+    /// ここまでの頼みごとが終わったことを通知する（`Store::wait`）。
     Barrier(u64),
 }
 
-/// ワーカーからの結果。頼んだ順に届く。
+/// ワーカーからの結果。依頼した順に届く。
 pub enum Done {
     Backup {
         tab: String,
@@ -53,12 +53,12 @@ pub struct Store {
     jobs: Sender<Job>,
     results: Receiver<Done>,
     barrier: u64,
-    /// 最後に書くよう頼んだ session.json の中身。同じ中身なら書かない。
+    /// 最後に書くよう依頼した session.json の内容。同じ内容なら書かない。
     last_session: Vec<u8>,
 }
 
 impl Store {
-    /// ワーカーを起こす。`wake` は結果を 1 つ送るたびにワーカーのスレッドで呼ぶ（イベントループを起こす）。
+    /// ワーカーを起動する。`wake` は結果を 1 つ送るたびにワーカーのスレッドで呼ぶ（イベントループを起こす）。
     pub fn start(dir: SessionDir, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
         fs::create_dir_all(dir.backup_dir())?;
         let (jobs, inbox) = mpsc::channel::<Job>();
@@ -100,7 +100,7 @@ impl Store {
         })
     }
 
-    /// 本文を、バックアップの一時ファイルへ書く（UI スレッドで。確定はワーカーへ頼む）。
+    /// 本文を、バックアップの一時ファイルへ書く（UI スレッドで。確定はワーカーへ依頼する）。
     pub fn stage_backup(&self, tab: &str, doc: &Doc) -> io::Result<Staged> {
         let path = self.dir.backup_file(tab);
         let mut staged = match Staged::create(&path) {
@@ -120,7 +120,7 @@ impl Store {
         let _ = self.jobs.send(job);
     }
 
-    /// session.json を書くよう頼む。前に頼んだものと同じ中身なら頼まない。
+    /// session.json を書くよう依頼する。前に依頼したものと同じ内容なら依頼しない。
     pub fn save_session(&mut self, bytes: Vec<u8>) {
         if bytes != self.last_session {
             self.last_session.clone_from(&bytes);
@@ -128,7 +128,7 @@ impl Store {
         }
     }
 
-    /// session.json の書き込みに失敗した。次は中身が同じでも書く。
+    /// session.json の書き込みに失敗した。次は内容が同じでも書く。
     pub fn forget_session(&mut self) {
         self.last_session.clear();
     }
@@ -138,7 +138,7 @@ impl Store {
         self.results.try_iter().collect()
     }
 
-    /// それまでに頼んだものがすべて終わるまで待ち、その間に届いた結果を返す。
+    /// それまでに依頼したものがすべて終わるまで待ち、その間に届いた結果を返す。
     pub fn wait(&mut self) -> Vec<Done> {
         self.barrier += 1;
         let barrier = self.barrier;

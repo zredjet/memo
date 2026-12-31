@@ -1,4 +1,4 @@
-//! 1 つのタブの編集領域。cosmic-text の `Editor` を包む。
+//! 1 つのタブの編集領域。cosmic-text の `Editor` をラップする。
 //!
 //! 省メモリの要点はここにある。整形（シェーピングとレイアウト）は見えている行だけに行い、
 //! 見えなくなった行の結果は捨てる。本文全体を整形しない。
@@ -37,7 +37,7 @@ pub fn empty_lines(attrs: &Attrs) -> Lines {
 /// `encoding` のテキストを読み、行の配列にする（変換は `memo_core::charset`。全文を 1 つの文字列にしない）。
 ///
 /// 先に行数を数えて配列をちょうどの大きさで確保し、それから 1 行ずつ読む。`set_text` に全文を渡すと、
-/// 全文の文字列と、伸ばすたびに作り直される行の配列が、解放後もメモリに残る（docs/M0-RESULTS.md）。
+/// 全文の文字列と、伸ばすたびに再作成される行の配列が、解放後もメモリに残る（docs/M0-RESULTS.md）。
 pub fn read_lines<R: Read + Seek>(
     mut reader: R,
     attrs: &Attrs,
@@ -94,7 +94,7 @@ pub struct Doc {
     history: History,
     /// ダブルクリックで選んだ語の範囲。続けてドラッグしても、この語は選んだままにする。
     word_anchor: Option<(Cursor, Cursor)>,
-    /// 本文の版。本文が変わるたびに 1 つ進む（取り消し・やり直しも）。自動保存の起点に使う。
+    /// 本文のバージョン。本文が変わるたびに 1 つ進む（取り消し・やり直しも）。自動保存の起点に使う。
     revision: u64,
 }
 
@@ -263,7 +263,7 @@ impl Doc {
         self.navigate(fonts, Action::Motion(Motion::BufferEnd));
     }
 
-    /// 文字を打つ（キー、IME の確定）。続けて打った分は 1 回で取り消せる。
+    /// 文字を打つ（キー、IME の確定）。続けて打った文字は 1 回で取り消せる。
     pub fn type_text(&mut self, fonts: &mut FontSystem, text: &str, now_ms: u64) {
         self.record(fonts, Kind::Typing, now_ms, |editor, _| {
             editor.insert_string(text, None);
@@ -340,7 +340,7 @@ impl Doc {
         self.history.forget_clean();
     }
 
-    /// 本文の版（`Doc::revision` のフィールドの説明）。
+    /// 本文のバージョン（`Doc::revision` のフィールドの説明）。
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -506,8 +506,8 @@ impl Doc {
     /// 本文の中の一致をすべて `with` に置き換える（「すべて置換」）。1 回の取り消しで戻せる。置き換えた数を返す。
     ///
     /// 行ごとに、置き換えた後の行を 1 回で作って差し替える。`Editor` で 1 か所ずつ置き換えると、一致のたびに
-    /// 行を分けてつなぎ直すことになる。履歴には、行の中で変わった部分（最初の一致の先頭から最後の一致の末尾まで）
-    /// の前後の文字列だけを残す（行全体は写さない）。
+    /// 行を分けて再接続することになる。履歴には、行の中で変わった部分（最初の一致の先頭から最後の一致の末尾まで）
+    /// の前後の文字列だけを残す（行全体はコピーしない）。
     pub fn replace_all(
         &mut self,
         fonts: &mut FontSystem,
@@ -678,8 +678,8 @@ impl Doc {
     }
 
     /// 非アクティブになったタブの整形結果を捨てる。本文は残る。
-    /// `reset_shaping` は結果を持ち続けるので、手放す `Buffer::release_shaping`（vendor/cosmic-text/PATCHED.md）を使う。
-    /// 行ごとの `BufferLine::release_shaping` では、次にアクティブにしたときに見えている行が作り直されない。
+    /// `reset_shaping` は結果を持ち続けるので、解放する `Buffer::release_shaping`（vendor/cosmic-text/PATCHED.md）を使う。
+    /// 行ごとの `BufferLine::release_shaping` では、次にアクティブにしたときに見えている行が再作成されない。
     pub fn drop_layout(&mut self) {
         self.editor
             .with_buffer_mut(|buffer| buffer.release_shaping());
@@ -726,7 +726,7 @@ fn wrap_mode(wrap: bool) -> Wrap {
     if wrap { Wrap::WordOrGlyph } else { Wrap::None }
 }
 
-/// cosmic-text の変更記録を、履歴の形にする（文字列は写さずに移す）。
+/// cosmic-text の変更記録を、履歴の形にする（文字列はコピーせずに移す）。
 fn to_history(change: Change) -> history::Change {
     let pos = |cursor: Cursor| Pos::new(cursor.line, cursor.index);
     history::Change {
@@ -743,7 +743,7 @@ fn to_history(change: Change) -> history::Change {
     }
 }
 
-/// 履歴の変更を本文に当てる。`Editor::apply_change` と同じ手順を、文字列を写さずに行う。
+/// 履歴の変更を本文に適用する。`Editor::apply_change` と同じ手順を、文字列をコピーせずに行う。
 fn apply(editor: &mut Editor<'static>, change: &history::Change) {
     editor.set_selection(Selection::None);
     for edit in &change.edits {
@@ -875,7 +875,7 @@ mod tests {
         assert_eq!(doc.copy().as_deref(), Some("東京都の天気"));
     }
 
-    /// このスレッドが確保しているメモリを数える（テストのときだけ）。他のテストのスレッドの分は数えない。
+    /// このスレッドが確保しているメモリを数える（テストのときだけ）。他のテストのスレッドが確保した量は数えない。
     mod counting {
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
@@ -934,7 +934,7 @@ mod tests {
         let grown = counting::live() - before;
         assert!(grown < 1024 * 1024, "{grown} バイト残った");
 
-        // 非アクティブにしたタブも、整形結果を手放す。
+        // 非アクティブにしたタブも、整形結果を解放する。
         doc.drop_layout();
         assert!(counting::live() - before < 512 * 1024);
     }
@@ -1010,7 +1010,7 @@ mod tests {
         assert_eq!(doc.line_column(), (1, 4));
         assert_eq!(doc.find(&mut fonts, &abc, Toward::Prev), Some(true));
         assert_eq!(doc.line_column(), (2, 8));
-        // 打っている間（Here）は、今の一致の先頭から探し直す。無ければ選択を外し、カーソルは探し始めた位置。
+        // 打っている間（Here）は、今の一致の先頭から再検索する。無ければ選択を外し、カーソルは探し始めた位置。
         assert_eq!(
             doc.find(&mut fonts, &query("abcd", false), Toward::Here),
             None

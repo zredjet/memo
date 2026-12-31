@@ -3,7 +3,7 @@
 //! `build.rs` が使う。リソースコンパイラ（rc.exe）も依存クレートも使わず、形式のとおりにバイト列を並べる。
 //! テストは memo-app の単体テストとして、どの OS でも走る（`main.rs` が `#[cfg(test)]` で読み込む）。
 //!
-//! - .res は、リソースを 1 つずつ「ヘッダーと中身」で並べたもの。先頭に空のリソースを 1 つ置く（32 ビットの .res の印）。
+//! - .res は、リソースを 1 つずつ「ヘッダーと内容」で並べたもの。先頭に空のリソースを 1 つ置く（32 ビットの .res の識別子）。
 //!   リンカー（link.exe、lld-link）は .res をそのまま受け取って、exe のリソースにする。
 //!   <https://learn.microsoft.com/windows/win32/menurc/resourceheader>
 //! - バージョン情報は、名前と値を持つ要素の木（VS_VERSIONINFO）。要素は 4 バイトの境目から始める。
@@ -25,7 +25,7 @@ pub const LANG_JA_JP: u16 = 0x0411;
 const CODEPAGE_UNICODE: u16 = 1200;
 /// リソースのヘッダーの大きさ。種類と名前を番号で表すので、いつもこの大きさ。
 const HEADER_SIZE: u32 = 32;
-/// リソースのメモリの扱いの印（MOVEABLE | PURE。アイコンの画像は MOVEABLE | DISCARDABLE、その組は MOVEABLE | PURE | DISCARDABLE）。
+/// リソースのメモリの扱いのフラグ（MOVEABLE | PURE。アイコンの画像は MOVEABLE | DISCARDABLE、その組は MOVEABLE | PURE | DISCARDABLE）。
 /// 今の Windows は見ないが、rc.exe と同じ値にしておく。
 fn memory_flags(kind: u16) -> u16 {
     match kind {
@@ -43,10 +43,10 @@ pub struct Resource {
     pub data: Vec<u8>,
 }
 
-/// .res ファイルの中身。
+/// .res ファイルの内容。
 pub fn res_file(resources: &[Resource]) -> Vec<u8> {
     let mut out = Vec::new();
-    // 先頭の空のリソース。種類も名前も 0、中身なし。
+    // 先頭の空のリソース。種類も名前も 0、内容なし。
     write_entry(&mut out, 0, 0, 0, 0, &[]);
     for resource in resources {
         write_entry(
@@ -113,7 +113,7 @@ pub fn icon_resources(ico: &[u8], group_id: u16, lang: u16) -> Result<Vec<Resour
             lang,
             data: data.to_vec(),
         });
-        // 幅、高さ、色の数、予約、面の数、色の深さは .ico の項目をそのまま写す。
+        // 幅、高さ、色の数、予約、面の数、色の深さは .ico の項目をそのままコピーする。
         group.extend_from_slice(&ico[entry..entry + 8]);
         push_u32(&mut group, size);
         push_u16(&mut group, id);
@@ -161,14 +161,14 @@ fn fixed_file_info([major, minor, patch, build]: [u16; 4]) -> Vec<u8> {
     let ms = (u32::from(major) << 16) | u32::from(minor);
     let ls = (u32::from(patch) << 16) | u32::from(build);
     let fields = [
-        0xFEEF_04BD, // 印
-        0x0001_0000, // この構造の版
-        ms,          // ファイルの版
+        0xFEEF_04BD, // シグネチャ
+        0x0001_0000, // この構造のバージョン
+        ms,          // ファイルのバージョン
         ls,
-        ms, // 製品の版
+        ms, // 製品のバージョン
         ls,
-        0x3F,        // 下の印のうち意味のあるもの（すべて）
-        0,           // 印: デバッグ版でも試作版でもない
+        0x3F,        // 下のフラグのうち意味のあるもの（すべて）
+        0,           // フラグ: デバッグ版でも試作版でもない
         0x0004_0004, // VOS_NT_WINDOWS32
         1,           // VFT_APP
         0,
@@ -252,7 +252,7 @@ mod tests {
         u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
     }
 
-    /// .res を読み戻す: （種類、名前、言語、中身）の並び。
+    /// .res を読み戻す: （種類、名前、言語、内容）の並び。
     fn read_res(bytes: &[u8]) -> Vec<(u16, u16, u16, Vec<u8>)> {
         let mut entries = Vec::new();
         let mut at = 0;
@@ -350,7 +350,7 @@ mod tests {
                 data: vec![1, 2, 3],
             },
         ]);
-        // 32 ビットの .res の印（空のリソース）。
+        // 32 ビットの .res の識別子（空のリソース）。
         let mut empty = vec![0, 0, 0, 0, 32, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0xFF, 0xFF, 0, 0];
         empty.resize(32, 0);
         assert_eq!(&bytes[..32], &empty[..]);
@@ -363,7 +363,7 @@ mod tests {
         assert_eq!(entries[2], (RT_VERSION, 1, LANG_JA_JP, vec![1, 2, 3]));
     }
 
-    /// 画像 2 枚の .ico（中身は印だけ）。
+    /// 画像 2 枚の .ico（内容は識別用の値だけ）。
     fn sample_ico() -> Vec<u8> {
         let images: [(u8, &[u8]); 2] = [(16, b"small"), (0, b"large!")];
         let mut ico = Vec::new();
@@ -402,7 +402,7 @@ mod tests {
         );
         // 2 枚目: 256 × 256（0 で表す）、6 バイト、番号 2。
         assert_eq!(&group[20..34], &[0, 0, 0, 0, 1, 0, 32, 0, 6, 0, 0, 0, 2, 0]);
-        // .res では、アイコンの画像と組に rc.exe と同じメモリの印が付く。
+        // .res では、アイコンの画像と組に rc.exe と同じメモリのフラグが付く。
         let bytes = res_file(&resources);
         assert_eq!(u16_at(&bytes, 32 + 20), 0x1010);
     }

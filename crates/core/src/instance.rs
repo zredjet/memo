@@ -5,7 +5,7 @@
 //!
 //! - どれが最初の起動かは、保存先の `lock` ファイルの排他ロックで決める（標準ライブラリの `File::try_lock`）。
 //!   プロセスが落ちると OS がロックを外すので、古いロックは残らない。
-//! - 2 つ目の起動は、引数のファイルを最初の起動へ送って終わる。送り道は OS ごとに書く:
+//! - 2 つ目の起動は、引数のファイルを最初の起動へ送って終わる。送信経路は OS ごとに書く:
 //!   macOS は保存先の Unix ソケット（標準ライブラリ）、Windows は名前付きパイプ（windows-sys）。
 //! - 最初の起動は、待ち受け用のスレッドを 1 本持つ。普段は接続を待って寝ている。
 
@@ -53,7 +53,7 @@ pub fn acquire(root: &Path) -> io::Result<Instance> {
 }
 
 impl Primary {
-    /// 2 つ目の起動からの知らせを待ち受ける。届くたびに、待ち受けのスレッドで `on_open` を呼ぶ
+    /// 2 つ目の起動からの通知を待ち受ける。届くたびに、待ち受けのスレッドで `on_open` を呼ぶ
     /// （ファイルが無くても呼ぶ。ウィンドウを前に出すため）。
     pub fn listen(&self, on_open: impl FnMut(Vec<PathBuf>) + Send + 'static) -> io::Result<()> {
         let listener = os::Listener::bind(&self.root)?;
@@ -65,7 +65,7 @@ impl Primary {
 }
 
 /// 最初の起動へ `paths` を送る。相対パスは、この起動の作業ディレクトリから絶対パスにしてから送る。
-/// 最初の起動が待ち受けを始める前なら、少し待って試し直す。
+/// 最初の起動が待ち受けを始める前なら、少し待って再試行する。
 pub fn forward(root: &Path, paths: &[PathBuf]) -> io::Result<()> {
     let paths: Vec<PathBuf> = paths
         .iter()
@@ -84,7 +84,7 @@ pub fn forward(root: &Path, paths: &[PathBuf]) -> io::Result<()> {
     }
 }
 
-/// 送る形: 先頭の印、続けてファイルごとに「長さ（u32、リトルエンディアン）とパスのバイト列」。
+/// 送る形: 先頭のマーカー、続けてファイルごとに「長さ（u32、リトルエンディアン）とパスのバイト列」。
 fn encode(paths: &[PathBuf]) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     for path in paths {
@@ -131,7 +131,7 @@ mod os {
 
     use super::{MAX_MESSAGE, decode, fnv1a};
 
-    /// Unix ソケットのパスの長さの上限（macOS の `sun_path` は 104 バイト。終端の分を引く）。
+    /// Unix ソケットのパスの長さの上限（macOS の `sun_path` は 104 バイト。終端の 1 バイトを引く）。
     const SOCKET_PATH_MAX: usize = 103;
 
     /// 保存先に置く。パスが長すぎてソケットを作れないときは、ユーザーごとの一時ディレクトリ（macOS の `$TMPDIR`）に、
@@ -282,11 +282,11 @@ mod os {
             Ok(Self(handle))
         }
 
-        /// 同じパイプを使い回して、1 つずつ受け取る。受け取っている間に来た相手は、少し待って試し直す（`is_not_ready`）。
+        /// 同じパイプを使い回して、1 つずつ受け取る。受け取っている間に来た相手は、少し待って再試行する（`is_not_ready`）。
         pub fn serve(self, mut on_open: impl FnMut(Vec<PathBuf>)) {
             loop {
                 // 作った直後のパイプは、`ConnectNamedPipe` を呼ぶ前でも相手を受け付ける。呼ぶ前につながった相手は
-                // ERROR_PIPE_CONNECTED、つないで書いて閉じるまで済ませた相手は ERROR_NO_DATA で知らされる。
+                // ERROR_PIPE_CONNECTED、つないで書いて閉じるまで済ませた相手は ERROR_NO_DATA で通知される。
                 // どちらも、書かれたものはパイプに残っているので読む（ERROR_NO_DATA を捨てていた。docs/M5-RESULTS.md「8」）。
                 let connected = unsafe { ConnectNamedPipe(self.0, std::ptr::null_mut()) } != 0
                     || matches!(
@@ -343,7 +343,7 @@ mod os {
         let mut pipe = std::fs::OpenOptions::new()
             .write(true)
             .open(pipe_name(root))?;
-        // 2 つ目の起動は、ユーザーが起動したばかりなので前に出る権利を持っている。最初の起動に譲る。
+        // 2 つ目の起動は、ユーザーが起動したばかりなので前に出る権利を持っている。最初の起動に渡す。
         unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         pipe.write_all(message)
     }
@@ -467,7 +467,7 @@ mod tests {
     }
 
     /// 最初の起動が待ち受けの場所を作ってから受け取り始めるまでの間に、2 つ目の起動が「つなぐ・書く・閉じる」を済ませても届く。
-    /// Windows では、この相手を `ConnectNamedPipe` が ERROR_NO_DATA で知らせる（CI で 1 度落ちた。docs/M5-RESULTS.md「8」）。
+    /// Windows では、この相手を `ConnectNamedPipe` が ERROR_NO_DATA で通知する（CI で 1 度落ちた。docs/M5-RESULTS.md「8」）。
     #[test]
     fn a_message_sent_before_serving_starts_arrives() {
         let root = temp_root("early");

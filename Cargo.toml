@@ -14,9 +14,9 @@ repository = "https://github.com/zredjet/memo"
 [workspace.dependencies]
 # ウィンドウとイベント。GPU は使わない（docs/DECISIONS.md D2）。
 winit = "0.30"
-# CPU で描いたピクセルをウィンドウへ出す。macOS 実装に手を入れた版を使う（下の [patch.crates-io]）。
+# CPU で描いたピクセルをウィンドウへ出す。macOS 実装に手を入れたバージョンを使う（下の [patch.crates-io]）。
 softbuffer = "0.4"
-# 文字の整形・折り返し・編集操作。見えている行だけを整形する使い方をする。編集操作に手を入れた版を使う（下の [patch.crates-io]）。
+# 文字の整形・折り返し・編集操作。見えている行だけを整形する使い方をする。編集操作に手を入れたバージョンを使う（下の [patch.crates-io]）。
 cosmic-text = "0.19"
 # クリップボード（docs/DECISIONS.md D10）。画像を扱わないので既定の feature（image-data）を切る。
 arboard = { version = "3.7", default-features = false }
@@ -26,7 +26,7 @@ muda = { version = "0.20", default-features = false }
 directories = "6"
 # 閉じるときの確認ダイアログ（docs/DECISIONS.md D10）。Linux の GTK と XDG portal（既定の feature）は使わない。
 rfd = { version = "0.18", default-features = false }
-# Windows の名前付きパイプ（二重起動の受け渡し、docs/DECISIONS.md D28）。依存の木にすでにある版に合わせる。
+# Windows の名前付きパイプ（二重起動の受け渡し、docs/DECISIONS.md D28）。依存の木にすでにあるバージョンに合わせる。
 windows-sys = "0.61"
 # 文字コードの変換（docs/DECISIONS.md D10）。Shift_JIS、EUC-JP、UTF-16 の読み込みと、Shift_JIS、EUC-JP の書き出し。
 encoding_rs = "0.8"
@@ -45,9 +45,9 @@ strip = true
 
 [patch.crates-io]
 # 0.4.8 の macOS 実装は描くたびに画面と同じ大きさの配列を確保し、メモリにフレームバッファが約 4 枚分載る。
-# 配列を使い回す変更を当てた版（docs/DECISIONS.md D15、vendor/softbuffer/PATCHED.md）。次の版が出たら外す。
+# 配列を使い回す変更を適用したバージョン（docs/DECISIONS.md D15、vendor/softbuffer/PATCHED.md）。次のバージョンが出たら外す。
 softbuffer = { path = "vendor/softbuffer" }
 # 0.19.0 は、複数行の削除と挿入に行数の 2 乗の時間がかかり（10MB の全削除で 31 秒。D21）、
-# 見えなくなった行の整形結果を手放さない（10MB を最後までスクロールして 3.0GB。D26）。
-# その 2 点を直した版（vendor/cosmic-text/PATCHED.md）。次の版が出たら外す。
+# 見えなくなった行の整形結果を解放しない（10MB を最後までスクロールして 3.0GB。D26）。
+# その 2 点を修正したバージョン（vendor/cosmic-text/PATCHED.md）。次のバージョンが出たら外す。
 cosmic-text = { path = "vendor/cosmic-text" }

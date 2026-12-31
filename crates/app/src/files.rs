@@ -1,4 +1,4 @@
-//! ファイルを開く・保存する・読み直す（docs/SPEC.md F2・F5・F9）。`App` のうち、ユーザーのファイルにかかわる部分。
+//! ファイルを開く・保存する・再読み込みする（docs/SPEC.md F2・F5・F9）。`App` のうち、ユーザーのファイルにかかわる部分。
 //!
 //! 文字コードの判定と変換、ファイルへの書き込みは `memo_core::charset`。ここは確認と、タブの状態の更新を受け持つ。
 
@@ -17,7 +17,7 @@ use crate::doc;
 use crate::menu::encoding_name;
 use crate::store::Job;
 
-/// これより大きいファイルは、開く前に確かめる（Q6 → D36）。上限は設けない。
+/// これより大きいファイルは、開く前に確認する（Q6 → D36）。上限は設けない。
 const LARGE_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// 開いたときのメモリの目安（本文の何倍か）。10MB で約 +41MB の実測から（docs/M0-RESULTS.md）。
 const MEMORY_PER_TEXT_BYTE: u64 = 4;
@@ -80,7 +80,7 @@ impl App {
         Some(path.parent()?.to_path_buf())
     }
 
-    /// 大きなファイルを開く前に確かめる（Q6 → D36）。小さいか、大きさが分からなければ確かめずに真。
+    /// 大きなファイルを開く前に確認する（Q6 → D36）。小さいか、大きさが分からなければ確認せずに真。
     pub(crate) fn confirm_large(&self, path: &Path) -> bool {
         let Ok(metadata) = std::fs::metadata(path) else {
             return true;
@@ -150,7 +150,7 @@ impl App {
         let tab = &self.tabs[index];
         let (encoding, eol) = (tab.encoding, tab.eol);
         let doc = tab.doc.as_ref().expect("本文を読んである");
-        // 書き始める前に確かめる。表せない文字があれば、ファイルに触れない（黙って置き換えない。docs/SPEC.md F5）。
+        // 書き始める前に確認する。表せない文字があれば、ファイルに触れない（黙って置き換えない。docs/SPEC.md F5）。
         if let Some((line, ch)) = doc.unencodable(encoding) {
             self.alert(&format!(
                 "{} 行目の「{ch}」は {} で表せないので、保存できません。\n\
@@ -270,7 +270,7 @@ impl App {
             tab.eol = eol;
         }
         if tab.doc.is_some() {
-            // 未保存の印と自動保存を合わせる（バックアップと session.json に、新しい文字コードと改行が残る）。
+            // 未保存マークと自動保存を合わせる（バックアップと session.json に、新しい文字コードと改行が残る）。
             self.text_changed(self.active, now_ms);
         }
         self.save_session();
@@ -278,7 +278,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// アクティブなタブのファイルを、文字コードを指定して読み直す。未保存の変更があれば、捨ててよいかを聞く。
+    /// アクティブなタブのファイルを、文字コードを指定して再読み込みする。未保存の変更があれば、捨ててよいかを聞く。
     pub(crate) fn reopen(&mut self, encoding: Encoding) {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
@@ -290,11 +290,11 @@ impl App {
             && !self.ask(
                 MessageLevel::Warning,
                 &format!(
-                    "「{}」を {} で読み直すと、このタブの変更は失われます。読み直しますか？",
+                    "「{}」を {} で再読み込みすると、このタブの変更は失われます。再読み込みしますか？",
                     tab.title,
                     encoding_name(encoding)
                 ),
-                "読み直す",
+                "再読み込みする",
                 "キャンセル",
             )
         {
@@ -303,7 +303,7 @@ impl App {
         self.reload_active(Some(encoding));
     }
 
-    /// アクティブなタブの本文を、ファイルから読み直す。`encoding` が無ければ判定し直す。
+    /// アクティブなタブの本文を、ファイルから再読み込みする。`encoding` が無ければ再判定する。
     /// 未保存の変更は捨て、バックアップを消す。カーソルとスクロールの位置は、なるべく残す。
     fn reload_active(&mut self, encoding: Option<Encoding>) {
         let scale = self.scale();
@@ -329,7 +329,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// アクティブなタブのファイルが、ほかのアプリで変えられていないかを確かめる（docs/SPEC.md F9）。
+    /// アクティブなタブのファイルが、ほかのアプリで変えられていないかを確認する（docs/SPEC.md F9）。
     /// ウィンドウがアクティブになったときと、タブを切り替えたときに呼ぶ。
     pub(crate) fn check_external(&mut self) {
         let index = self.active;
@@ -356,7 +356,7 @@ impl App {
                 self.text_changed(index, now_ms);
                 self.request_redraw();
                 self.alert(&format!(
-                    "「{title}」のファイルが見つかりません（移動したか、消されたようです）。\n{}\nタブの本文は残しています。保存すると、この場所に作り直します。",
+                    "「{title}」のファイルが見つかりません（移動したか、消されたようです）。\n{}\nタブの本文は残しています。保存すると、この場所に再作成します。",
                     path.display()
                 ));
             }
@@ -364,7 +364,7 @@ impl App {
             Ok(now) if now == known || tab.external_seen == Some(now) => {}
             Ok(now) => {
                 if !tab.dirty {
-                    // 未保存の変更が無ければ、黙って読み直す。
+                    // 未保存の変更が無ければ、黙って再読み込みする。
                     self.reload_active(None);
                     return;
                 }
@@ -375,10 +375,10 @@ impl App {
                 let keep = self.choose(
                     MessageLevel::Warning,
                     &format!(
-                        "「{title}」は、ほかのアプリで変更されました。\nこのタブの変更を残しますか？ 残さない場合は、ファイルの内容で読み直します（このタブの変更は失われます）。"
+                        "「{title}」は、ほかのアプリで変更されました。\nこのタブの変更を残しますか？ 残さない場合は、ファイルの内容で再読み込みします（このタブの変更は失われます）。"
                     ),
                     "残す",
-                    "読み直す",
+                    "再読み込みする",
                 );
                 if keep == Some(false) {
                     self.reload_active(None);
@@ -391,25 +391,25 @@ impl App {
         }
     }
 
-    /// 本文を読んだ後に知らせること（判定に自信が無い、読めないバイトがあった。docs/SPEC.md F5）。
+    /// 本文を読んだ後に通知すること（判定に自信が無い、読めないバイトがあった。docs/SPEC.md F5）。
     pub(crate) fn notice_for(title: &str, opened: &Opened) -> Option<String> {
         let name = encoding_name(opened.encoding);
         if opened.lossy {
             Some(format!(
                 "「{title}」を {name} として開きましたが、読めないバイトがあり、「\u{fffd}」に置き換えました。\n\
-                 このまま保存すると、元のバイトは失われます。文字コードが違う場合は「ファイル → 文字コードを指定して開き直す」で選び直してください。"
+                 このまま保存すると、元のバイトは失われます。文字コードが違う場合は「ファイル → 文字コードを指定して再度開く」で選び直してください。"
             ))
         } else if !opened.confident {
             Some(format!(
                 "「{title}」の文字コードをはっきり判定できませんでした。{name} として開いています。\n\
-                 文字化けしている場合は「ファイル → 文字コードを指定して開き直す」で選び直してください。"
+                 文字化けしている場合は「ファイル → 文字コードを指定して再度開く」で選び直してください。"
             ))
         } else {
             None
         }
     }
 
-    /// メニューの文字コードと改行の印を、アクティブなタブに合わせる。
+    /// メニューの文字コードと改行のチェックマークを、アクティブなタブに合わせる。
     pub(crate) fn sync_menu(&self) {
         if let (Some(menu), Some(tab)) = (&self.menu, self.tabs.get(self.active)) {
             menu.set_format(tab.encoding, tab.eol, tab.path.is_some());

@@ -5,7 +5,7 @@
 //!
 //! 書く（`Staged::create` と `Write`）と確定する（`Staged::commit`。fsync と rename）を分けてある。
 //! 本文は UI スレッドで一時ファイルへ書き、時間のかかる確定だけを I/O ワーカーで行うため（docs/ARCHITECTURE.md「スレッド」）。
-//! 本文を写した文字列を作らずに済む（「メモリ設計のルール」5）。
+//! 本文をコピーした文字列を作らずに済む（「メモリ設計のルール」5）。
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};

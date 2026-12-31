@@ -15,16 +15,16 @@ pub struct Tab {
     pub title: String,
     /// 元のファイル。無題なら `None`。
     pub path: Option<PathBuf>,
-    /// 未保存の変更がある（タブ名の前の印）。
+    /// 未保存の変更がある（タブ名の前のマーク）。
     pub dirty: bool,
-    /// 本文。まだ読んでいないか、メモリの上限で手放したら `None`（docs/ARCHITECTURE.md「メモリ設計のルール」3・4）。
+    /// 本文。まだ読んでいないか、メモリの上限で解放したら `None`（docs/ARCHITECTURE.md「メモリ設計のルール」3・4）。
     pub doc: Option<Doc>,
     /// `doc` が無いとき、本文をどこから読むか。
     pub source: Source,
     /// `doc` が無いときのカーソルとスクロールの位置。本文を読んだら戻す。スクロールのずれは論理ピクセル。
     pub position: Position,
     pub autosave: Autosave,
-    /// 最後にアクティブにした順番（大きいほど最近）。手放す本文を選ぶのに使う。
+    /// 最後にアクティブにした順番（大きいほど最近）。解放する本文を選ぶのに使う。
     pub used: u64,
     /// 保存するときの文字コードと改行（メニューで変えられる。D35）。
     pub encoding: Encoding,
@@ -33,20 +33,20 @@ pub struct Tab {
     pub saved_encoding: Encoding,
     pub saved_eol: Eol,
     /// 本文を読むときの文字コード。`None` なら判定する（`memo_core::charset::detect`）。
-    /// 一度読んだら、そのときの文字コードを入れる（手放した本文を読み直すときに、判定し直さない）。
+    /// 一度読んだら、そのときの文字コードを入れる（解放した本文を再読み込みするときに、再判定しない）。
     pub load_encoding: Option<Encoding>,
-    /// 読んだとき（または外部での変更を確かめたとき）の、元のファイルの更新時刻と大きさ（docs/SPEC.md F9）。
+    /// 読んだとき（または外部での変更を確認したとき）の、元のファイルの更新時刻と大きさ（docs/SPEC.md F9）。
     pub file_stamp: Option<FileStamp>,
-    /// 読めないバイトを U+FFFD に置き換えて開いた。保存する前に確かめる。
+    /// 読めないバイトを U+FFFD に置き換えて開いた。保存する前に確認する。
     pub lossy: bool,
-    /// 元のファイルが見つからないことを知らせた。もう一度知らせない。
+    /// 元のファイルが見つからないことを通知した。もう一度通知しない。
     pub missing: bool,
     /// ほかのアプリでの変更について聞き、このタブの本文を残すと答えた、そのときのファイルの状態。同じ変更についてもう聞かない。
     pub external_seen: Option<FileStamp>,
-    /// バックアップを読めなかったことを知らせた。読めるまで本文を開かない（空で開くと、空のバックアップで上書きしてしまう）。
+    /// バックアップを読めなかったことを通知した。読めるまで本文を開かない（空で開くと、空のバックアップで上書きしてしまう）。
     pub load_failed: bool,
     /// タブ名の整形結果と、そのときの幅（収まらない名前は途中を「…」にする）。
-    /// タブ名、倍率、幅が変わったら作り直す。
+    /// タブ名、倍率、幅が変わったら再作成する。
     pub label: Option<(i32, Buffer)>,
 }
 
@@ -99,7 +99,7 @@ impl Tab {
             eol: record.eol,
             saved_encoding: record.encoding,
             saved_eol: record.eol,
-            // 前回読んだときの文字コードで読む（文字コードを指定して開き直したものを、判定で戻さない）。
+            // 前回読んだときの文字コードで読む（文字コードを指定して再度開いたものを、判定で戻さない）。
             load_encoding: Some(record.encoding),
             file_stamp: record.file_stamp,
             lossy: record.lossy,
@@ -130,7 +130,7 @@ impl Tab {
         }
     }
 
-    /// session.json に書く 1 行。`scale` は物理ピクセルを論理ピクセルに直すための倍率。
+    /// session.json に書く 1 行。`scale` は物理ピクセルを論理ピクセルに変換するための倍率。
     pub fn record(&self, scale: f32) -> TabRecord {
         let position = match &self.doc {
             Some(doc) => {

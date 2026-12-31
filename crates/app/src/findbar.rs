@@ -2,7 +2,7 @@
 //!
 //! - 入力欄は、編集領域と同じ部品（`Doc`）を 1 行で使う。カーソル移動、選択、取り消し、IME はそのまま効く。
 //!   改行は入れない（Enter は「次へ」、貼り付けは 1 行目だけ）。
-//! - 一致した箇所は、本文の選択範囲で示す。検索の文字列を打つたびに、今の位置から探し直す。
+//! - 一致した箇所は、本文の選択範囲で示す。検索の文字列を打つたびに、今の位置から再検索する。
 //! - ボタンは文字だけで描く（画像を持たない）。見た目は docs/DESIGN.md「これから作る部品の指針」。
 //! - 探す処理は `memo_core::search`。10MB の本文を最後まで探して約 10ms なので、UI スレッドで行う（docs/M4-RESULTS.md）。
 
@@ -50,13 +50,13 @@ pub enum Part {
     ReplaceAll,
 }
 
-/// 検索の結果の知らせ。ボタンの右に出す。
+/// 検索の結果の通知。ボタンの右に出す。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
     NotFound,
-    /// 末尾まで探して、先頭から探し直して見つけた。
+    /// 末尾まで探して、先頭から再検索して見つけた。
     WrappedToTop,
-    /// 先頭まで探して、末尾から探し直して見つけた。
+    /// 先頭まで探して、末尾から再検索して見つけた。
     WrappedToBottom,
     Replaced(usize),
 }
@@ -85,7 +85,7 @@ pub struct FindBar {
     labels: Labels,
 }
 
-/// ボタンと知らせの整形結果。倍率が変わったら作り直す。
+/// ボタンと通知の整形結果。倍率が変わったら再作成する。
 #[derive(Default)]
 struct Labels {
     prev: Option<Buffer>,
@@ -113,7 +113,7 @@ impl FindBar {
         }
     }
 
-    /// 倍率が変わった。整形した文字を作り直す。
+    /// 倍率が変わった。整形した文字を再作成する。
     pub fn clear_labels(&mut self) {
         self.labels = Labels::default();
     }
@@ -317,7 +317,7 @@ fn draw_field(
 
 /// 検索バーの中の配置（物理ピクセル）。
 ///
-/// 1 段目: 検索の入力欄、「前へ」「次へ」「Aa」、知らせ、右端に「×」。
+/// 1 段目: 検索の入力欄、「前へ」「次へ」「Aa」、通知、右端に「×」。
 /// 2 段目: 置き換える文字列の入力欄、「置換」「すべて置換」。
 /// 入力欄の幅は、収まる範囲で最大 280。狭いウィンドウでは 120 まで縮め、それでも収まらなければ「×」が重なる。
 pub struct Geometry {
@@ -526,7 +526,7 @@ impl App {
         }
     }
 
-    /// 検索バーの入力欄を操作する。検索の文字列が変わったら、今の位置から探し直す。
+    /// 検索バーの入力欄を操作する。検索の文字列が変わったら、今の位置から再検索する。
     fn with_field(&mut self, focus: Focus, operation: impl FnOnce(&mut Doc, &mut FontSystem, u64)) {
         let now_ms = self.now_ms();
         let Some(field) = self.find.field_mut(focus) else {
@@ -593,7 +593,7 @@ impl App {
         });
     }
 
-    /// 大文字と小文字を区別するかを切り替える。検索バーを開いていれば、今の位置から探し直す。
+    /// 大文字と小文字を区別するかを切り替える。検索バーを開いていれば、今の位置から再検索する。
     pub(crate) fn toggle_case(&mut self) {
         self.find.case_sensitive = !self.find.case_sensitive;
         if let Some(menu) = &self.menu {

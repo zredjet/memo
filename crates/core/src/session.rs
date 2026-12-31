@@ -4,7 +4,7 @@
 //! 未保存の本文は `backup/<id>.txt` に UTF-8 で置く。
 //!
 //! 起動時にどのタブをどこから戻すかは `SessionDir::restore` が決める。書き込みの途中で落ちても、
-//! 次の起動で本文を失わないことを、ここの単体テストで確かめる（docs/ARCHITECTURE.md「書き込みの順序」）。
+//! 次の起動で本文を失わないことを、ここの単体テストで確認する（docs/ARCHITECTURE.md「書き込みの順序」）。
 
 use std::collections::HashSet;
 use std::fs;
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::atomic::write_atomic;
 
-/// 形式を変えたら上げる。読めない版は捨てずに `session.json.bad-<version>` へ退避する。
+/// 形式を変えたら上げる。読めないバージョンは捨てずに `session.json.bad-<version>` へ退避する。
 pub const SESSION_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -40,7 +40,7 @@ pub struct TabRecord {
     /// 無題タブの表示名（「無題 1」など）。`path` があれば使わない。
     #[serde(default)]
     pub title: String,
-    /// `true` なら `backup/<id>.txt` が正。`false` なら `path` のファイルが正。
+    /// `true` なら `backup/<id>.txt` を正式な内容とする。`false` なら `path` のファイルを正式な内容とする。
     pub dirty: bool,
     #[serde(default)]
     pub encoding: Encoding,
@@ -59,7 +59,7 @@ pub struct TabRecord {
     /// 読み込み時点の元ファイルの状態。外部変更の検出に使う。
     #[serde(default)]
     pub file_stamp: Option<FileStamp>,
-    /// 読めないバイトを U+FFFD に置き換えて開いた。保存する前に確かめる（M3 で足した。無ければ偽）。
+    /// 読めないバイトを U+FFFD に置き換えて開いた。保存する前に確認する（M3 で追加した。無ければ偽）。
     #[serde(default)]
     pub lossy: bool,
 }
@@ -132,7 +132,7 @@ pub fn new_tab_id(epoch_ms: u64, seq: u32) -> String {
     format!("{epoch_ms:012x}-{seq:04x}")
 }
 
-/// バックアップのファイル名に使ってよい ID か。session.json から読んだ ID がディレクトリの外を指さないように確かめる。
+/// バックアップのファイル名に使ってよい ID か。session.json から読んだ ID がディレクトリの外を指さないように確認する。
 pub fn is_valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -152,7 +152,7 @@ impl Session {
         }
     }
 
-    /// session.json の中身。
+    /// session.json の内容。
     pub fn encode(&self) -> io::Result<Vec<u8>> {
         serde_json::to_vec(self).map_err(io::Error::other)
     }
@@ -183,7 +183,7 @@ pub struct RestoredTab {
     /// `dirty` は読み元に合わせてある（バックアップから読むなら `true`）。`id` が空なら、アプリが新しく付ける。
     pub record: TabRecord,
     pub source: Source,
-    /// 未保存の印があるのにバックアップが無かった。本文は元のファイルか空になる。
+    /// 未保存マークがあるのにバックアップが無かった。本文は元のファイルか空になる。
     pub backup_missing: bool,
 }
 
@@ -246,11 +246,11 @@ impl SessionDir {
 
     /// 起動時に戻すタブを決める。
     ///
-    /// - バックアップがあるタブは、session.json の印によらずバックアップから読む。バックアップを書いた直後、
-    ///   session.json に未保存の印を書く前に落ちた場合も、編集が残る。
+    /// - バックアップがあるタブは、session.json のフラグによらずバックアップから読む。バックアップを書いた直後、
+    ///   session.json に未保存のフラグを書く前に落ちた場合も、編集が残る。
     /// - どのタブからも指されていないバックアップは、無題のタブとして戻す。消さない
     ///   （新しいタブのバックアップを書いた直後、session.json に載せる前に落ちた場合に当たる）。
-    /// - 未保存の印があるのにバックアップが無いタブは、元のファイルか空の本文にして、`backup_missing` で知らせる。
+    /// - 未保存マークがあるのにバックアップが無いタブは、元のファイルか空の本文にして、`backup_missing` で通知する。
     /// - session.json が無い・壊れている・読めないときは、バックアップをすべて無題のタブとして戻す。
     pub fn restore(&self) -> Restored {
         let backups = match self.list_backups() {
@@ -512,7 +512,7 @@ mod tests {
 
     #[test]
     fn a_session_without_view_still_loads() {
-        // view は M2 で足した。足す前の形（無い）も読める。
+        // view は M2 で追加した。追加する前の形（無い）も読める。
         let dir = SessionDir::new(temp_root("noview"));
         fs::create_dir_all(&dir.root).unwrap();
         fs::write(
@@ -577,7 +577,7 @@ mod tests {
     }
 
     // ここから下は、書き込みの順序（docs/ARCHITECTURE.md「書き込みの順序」）の各段階で落ちたときに、
-    // 次の起動で本文が失われないことを確かめる。
+    // 次の起動で本文が失われないことを確認する。
 
     fn file_tab(id: &str, path: &str, dirty: bool) -> TabRecord {
         let mut record = TabRecord::untitled(id.into());
@@ -650,7 +650,7 @@ mod tests {
 
     #[test]
     fn crash_after_backup_before_session_keeps_the_edit() {
-        // タブが未保存になった: バックアップを書いた → （ここで落ちる）→ session.json に印を書く。
+        // タブが未保存になった: バックアップを書いた → （ここで落ちる）→ session.json にフラグを書く。
         let dir = SessionDir::new(temp_root("crash-dirty"));
         dir.save(&session_of(vec![file_tab("t1", "/x/a.txt", false)], 0))
             .unwrap();
@@ -702,7 +702,7 @@ mod tests {
     fn crash_while_writing_a_backup_keeps_the_previous_one() {
         // バックアップの一時ファイルを書いている途中で落ちた。前のバックアップが残り、一時ファイルは無視する。
         let dir = SessionDir::new(temp_root("crash-temp"));
-        dir.write_backup("t1", "前の版").unwrap();
+        dir.write_backup("t1", "前のバージョン").unwrap();
         dir.save(&session_of(vec![untitled("t1", true)], 0))
             .unwrap();
         fs::write(dir.backup_dir().join("t1.txt.999-3.tmp"), "書きか").unwrap();
@@ -711,7 +711,7 @@ mod tests {
             summary(&restored),
             [("t1".into(), Source::Backup, true, false)]
         );
-        assert_eq!(dir.read_backup("t1").unwrap(), "前の版");
+        assert_eq!(dir.read_backup("t1").unwrap(), "前のバージョン");
         fs::remove_dir_all(&dir.root).unwrap();
     }
 

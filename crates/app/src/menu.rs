@@ -21,10 +21,10 @@ pub struct AppMenu {
     wrap: CheckMenuItem,
     /// 「大文字と小文字を区別する」。
     case: CheckMenuItem,
-    /// アクティブなタブの文字コードと改行の印（`set_format`）。
+    /// アクティブなタブの文字コードと改行のチェックマーク（`set_format`）。
     encodings: Vec<(Encoding, CheckMenuItem)>,
     eols: Vec<(Eol, CheckMenuItem)>,
-    /// 「文字コードを指定して開き直す」。無題のタブでは使えない。
+    /// 「文字コードを指定して再度開く」。無題のタブでは使えない。
     reopen: Submenu,
     /// メニューバーが参照している項目。`Menu` が持つが、念のため手元にも置いて、生きている間は解放させない。
     _submenus: Vec<Submenu>,
@@ -47,7 +47,7 @@ impl AppMenu {
             None,
         );
 
-        // 文字コードと改行は、アクティブなタブの保存に使う（D35）。印は `set_format` で合わせる。
+        // 文字コードと改行は、アクティブなタブの保存に使う（D35）。チェックマークは `set_format` で合わせる。
         let encodings: Vec<(Encoding, CheckMenuItem)> = Encoding::ALL
             .into_iter()
             .map(|encoding| {
@@ -95,7 +95,7 @@ impl AppMenu {
             .map(|item| item as &dyn IsMenuItem)
             .collect();
         let reopen = Submenu::with_items(
-            label("文字コードを指定して開き直す", 'R'),
+            label("文字コードを指定して再度開く", 'R'),
             false,
             &reopen_refs,
         )
@@ -279,17 +279,17 @@ impl AppMenu {
         }
     }
 
-    /// 「右端で折り返す」の印を合わせる。
+    /// 「右端で折り返す」のチェックマークを合わせる。
     pub fn set_wrap(&self, wrap: bool) {
         self.wrap.set_checked(wrap);
     }
 
-    /// 「大文字と小文字を区別する」の印を合わせる。
+    /// 「大文字と小文字を区別する」のチェックマークを合わせる。
     pub fn set_case_sensitive(&self, case_sensitive: bool) {
         self.case.set_checked(case_sensitive);
     }
 
-    /// アクティブなタブの文字コードと改行に、印を合わせる。`has_file` が偽（無題のタブ）なら、開き直しを使えなくする。
+    /// アクティブなタブの文字コードと改行に、チェックマークを合わせる。`has_file` が偽（無題のタブ）なら、再度開く操作を使えなくする。
     pub fn set_format(&self, encoding: Encoding, eol: Eol, has_file: bool) {
         for (candidate, item) in &self.encodings {
             item.set_checked(*candidate == encoding);
@@ -309,7 +309,7 @@ fn hwnd(window: &Window) -> Option<isize> {
     }
 }
 
-/// メニューの見出し。Windows では Alt キーで開けるように、`(&F)` のような印を付ける（macOS には付けない）。
+/// メニューの見出し。Windows では Alt キーで開けるように、`(&F)` のようなアクセスキーの記号を付ける（macOS には付けない）。
 fn label(text: &str, key: char) -> String {
     if cfg!(target_os = "windows") {
         format!("{text}(&{key})")
@@ -372,7 +372,7 @@ fn item(command: Command) -> MenuItem {
         Command::PrevTab => ("前のタブ", 'P'),
         Command::About => (about.as_str(), 'A'),
     };
-    // 文字コードと改行の名前には、Alt キーの印を付けない（同じ文字が多い）。
+    // 文字コードと改行の名前には、アクセスキーの記号を付けない（同じ文字が多い）。
     let text = if key == ' ' {
         text.to_owned()
     } else {
@@ -386,7 +386,7 @@ fn about_metadata() -> muda::AboutMetadata {
     muda::AboutMetadata {
         name: Some(APP_NAME.to_owned()),
         version: Some(crate::VERSION.to_owned()),
-        // 版の後ろの括弧書き（ビルド番号）。空にすると出さない（指定しないと Info.plist の CFBundleVersion を出し、版が 2 度並ぶ）。
+        // バージョンの後ろの括弧書き（ビルド番号）。空にすると出さない（指定しないと Info.plist の CFBundleVersion を出し、バージョンが 2 度並ぶ）。
         short_version: Some(String::new()),
         copyright: Some(crate::COPYRIGHT.to_owned()),
         ..Default::default()
@@ -431,7 +431,7 @@ fn accelerator(command: Command) -> Option<Accelerator> {
     Some(Accelerator::new(modifiers, code))
 }
 
-/// 文字コードの表示名（メニューと知らせ）。
+/// 文字コードの表示名（メニューと通知）。
 pub fn encoding_name(encoding: Encoding) -> &'static str {
     match encoding {
         Encoding::Utf8 => "UTF-8",

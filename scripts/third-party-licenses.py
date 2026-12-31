@@ -4,7 +4,7 @@
 使い方:
     python3 scripts/third-party-licenses.py [--target <ターゲットの三つ組>] > THIRD-PARTY-LICENSES.txt
 
-配る実行ファイルに入るクレート（memo-app から通常の依存でたどれるもの）ごとに、名前、版、ライセンスの式、
+配る実行ファイルに入るクレート（memo-app から通常の依存でたどれるもの）ごとに、名前、バージョン、ライセンスの式、
 パッケージに入っているライセンスの文を並べる。ビルドの間だけ使うもの（build-dependencies）とテストだけに使うものは除く。
 ターゲットを省くと、この機械のもの（rustc -vV の host）。OS ごとに依存が違うので、配る OS ごとに作る。
 同じ文が何度も出るとき（Apache-2.0 の本文など。空白と改行の違いは無視する）は、2 回目からは最初に出たクレートの名前を示して省く。
@@ -171,7 +171,7 @@ def main():
         for file_name, text in texts:
             out.append("")
             out.append(f"--- {file_name}")
-            # 空白と改行の違いだけなら同じ文と見なす（折り返しの位置が違う写しが多い）。
+            # 空白と改行の違いだけなら同じ文と見なす（折り返しの位置が違うコピーが多い）。
             key = " ".join(text.split())
             if key in first_seen:
                 out.append(f"(同じ文 / Same text as: {first_seen[key]})")

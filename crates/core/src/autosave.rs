@@ -1,7 +1,7 @@
 //! 自動保存の状態機械（docs/ARCHITECTURE.md「自動保存の状態」）。タブごとに 1 つ持つ。
 //!
 //! 時計を持たない。今の時刻（ミリ秒）を引数で受け取り、次に書くべき時刻（`deadline`）を返すだけ。
-//! 書き込みそのものはアプリが行い、始めたら `begin_write`、終わったら `write_done` で知らせる。
+//! 書き込みそのものはアプリが行い、始めたら `begin_write`、終わったら `write_done` で通知する。
 
 /// 最後の編集から、バックアップへ書くまでの間。
 pub const IDLE_MS: u64 = 1000;
@@ -38,7 +38,7 @@ impl Span {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Writing {
-    /// 書いている本文の版。
+    /// 書いている本文のバージョン。
     revision: u64,
     /// この書き込みに含めた編集。失敗したら戻す。
     span: Option<Span>,
@@ -47,7 +47,7 @@ struct Writing {
 #[derive(Clone, Debug)]
 pub struct Autosave {
     state: State,
-    /// 本文の版。編集のたびに 1 つ進む。書き込みがどの版を書いたかを見分けるために使う。
+    /// 本文のバージョン。編集のたびに 1 つ進む。書き込みがどのバージョンを書いたかを見分けるために使う。
     revision: u64,
     unsaved: Option<Span>,
     writing: Option<Writing>,
@@ -118,7 +118,7 @@ impl Autosave {
         self.writing.is_some()
     }
 
-    /// 書き込みを始める。書くべき本文の版を返す（`write_done` に渡す）。書くものが無いか、書いている最中なら `None`。
+    /// 書き込みを始める。書くべき本文のバージョンを返す（`write_done` に渡す）。書くものが無いか、書いている最中なら `None`。
     pub fn begin_write(&mut self) -> Option<u64> {
         if !self.needs_write() {
             return None;
@@ -159,7 +159,7 @@ impl Autosave {
         self.retry_at.is_some()
     }
 
-    /// 本文をメモリから手放してよいか（ディスクから読み直せるか）。
+    /// 本文をメモリから解放してよいか（ディスクから再読み込みできるか）。
     pub fn can_release(&self) -> bool {
         match self.state {
             State::Clean => true,
@@ -237,7 +237,7 @@ mod tests {
         assert!(autosave.has_failed());
         assert!(!autosave.can_release());
         assert_eq!(autosave.deadline(), Some(1000 + RETRY_MS));
-        // 失敗の後に編集しても、すぐには試し直さない。
+        // 失敗の後に編集しても、すぐには再試行しない。
         autosave.edited(2000);
         assert_eq!(autosave.deadline(), Some(1000 + RETRY_MS));
         let revision = autosave.begin_write().unwrap();
@@ -254,7 +254,7 @@ mod tests {
         let revision = autosave.begin_write().unwrap();
         autosave.edited(1500);
         autosave.write_done(revision, false, 1600);
-        // 失った編集（0 ミリ秒から）の 10 秒の上限と、試し直しの時刻のうち遅い方。
+        // 失った編集（0 ミリ秒から）の 10 秒の上限と、再試行の時刻のうち遅い方。
         assert_eq!(autosave.deadline(), Some(1600 + RETRY_MS));
         autosave.retry_at = None;
         assert_eq!(autosave.deadline(), Some(2500));
@@ -267,7 +267,7 @@ mod tests {
         let revision = autosave.begin_write().unwrap();
         assert!(autosave.cleaned());
         assert_eq!(autosave.deadline(), None);
-        // 書いていた分が後から終わっても、Clean のまま。
+        // 実行中の書き込みが後から終わっても、Clean のまま。
         autosave.write_done(revision, true, 100);
         assert_eq!(autosave.state(), State::Clean);
         assert!(autosave.can_release());

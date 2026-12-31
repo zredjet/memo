@@ -5,7 +5,7 @@
     macOS:   scripts/make-app.sh && python3 scripts/package.py
     Windows: cargo build --release -p memo-app && python scripts/package.py
 
-target/dist/Shitagaki-<版>-<OS>-<CPU>.zip を作り、そのパスを最後の行に出す。中身は同じ名前のフォルダー 1 つで、
+target/dist/Shitagaki-<バージョン>-<OS>-<CPU>.zip を作り、そのパスを最後の行に出す。内容は同じ名前のフォルダー 1 つで、
 アプリ（macOS は Shitagaki.app、Windows は shitagaki.exe）、LICENSE、LICENSE-AIZOME、
 依存クレートのライセンス表示（THIRD-PARTY-LICENSES.txt。scripts/third-party-licenses.py で作る）を入れる。
 実行の権限（macOS の実行ファイル）は zip に残す。
@@ -70,7 +70,7 @@ def main():
             # フォルダーの項目は入れない（展開するときにファイルのパスから作られる。空のフォルダーは無い）。
             if path.is_dir():
                 continue
-            # from_file は、ファイルの権限（実行の権限を含む）を zip の項目に写す。
+            # from_file は、ファイルの権限（実行の権限を含む）を zip の項目にコピーする。
             info = zipfile.ZipInfo.from_file(path, path.relative_to(dist).as_posix())
             info.compress_type = zipfile.ZIP_DEFLATED
             zip.writestr(info, path.read_bytes())

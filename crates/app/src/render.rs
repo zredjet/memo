@@ -1,4 +1,4 @@
-//! 画面の組み立て。毎回ウィンドウ全体を描き直す。
+//! 画面の組み立て。毎回ウィンドウ全体を再描画する。
 
 use std::num::NonZeroU32;
 
@@ -19,7 +19,7 @@ use crate::theme;
 /// グリフの画像のキャッシュに置く数と大きさの上限。どちらかを超えたら空にする（docs/ARCHITECTURE.md「メモリ設計のルール」7、D17）。
 /// 実測（docs/M0-RESULTS.md）で 1 字あたり約 1KB（14px、倍率 2）。拡大率 300% では約 6KB になり、数だけで抑えると
 /// 25MB 近くまで増えたので、大きさでも抑える（docs/M1-RESULTS.md）。
-/// どちらも、画面いっぱいに見える字の種類より十分多くし、空にした直後に毎回描き直すことにならないようにする。
+/// どちらも、画面いっぱいに見える字の種類より十分多くし、空にした直後に毎回再描画することにならないようにする。
 const GLYPH_CACHE_LIMIT: usize = 4096;
 const GLYPH_CACHE_LIMIT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -154,7 +154,7 @@ impl App {
             }
 
             if let Some(bar) = scrollbar {
-                // 溝は描かず、つまみだけを描く。マウスが乗っているか、つかんでいる間は濃くする。
+                // トラックは描かず、つまみだけを描く。マウスが乗っているか、つかんでいる間は濃くする。
                 let color = if thumb_active {
                     theme.text_muted
                 } else {
@@ -188,7 +188,7 @@ impl App {
     }
 }
 
-/// グリフのキャッシュが上限を超えたら空にする。次の描画で、見えている字だけを作り直す。
+/// グリフのキャッシュが上限を超えたら空にする。次の描画で、見えている字だけを再作成する。
 fn trim_glyph_cache(swash: &mut SwashCache) {
     let bytes: usize = swash
         .image_cache

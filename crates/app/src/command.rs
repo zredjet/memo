@@ -20,7 +20,7 @@ pub enum Command {
     SetEncoding(Encoding),
     /// アクティブなタブを保存するときの改行。
     SetEol(Eol),
-    /// アクティブなタブのファイルを、文字コードを指定して読み直す。
+    /// アクティブなタブのファイルを、文字コードを指定して再読み込みする。
     Reopen(Encoding),
     Undo,
     Redo,
@@ -40,7 +40,7 @@ pub enum Command {
     ZoomIn,
     ZoomOut,
     ZoomReset,
-    /// 「Shitagaki について」（名前と版）。macOS では使わない（OS 標準のパネルを muda が出す。`menu::about_metadata`）。
+    /// 「Shitagaki について」（名前とバージョン）。macOS では使わない（OS 標準のパネルを muda が出す。`menu::about_metadata`）。
     About,
     Quit,
 }
@@ -251,7 +251,7 @@ impl App {
                 doc.redo(fonts);
             }),
             Command::Cut => {
-                // クリップボードに入ったことを確かめてから消す。入らなければ本文はそのまま。
+                // クリップボードに入ったことを確認してから消す。入らなければ本文はそのまま。
                 if let Some(text) = self.selected_text()
                     && self.set_clipboard(text)
                 {

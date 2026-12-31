@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Linux の仮想ディスプレイ（Xvfb）上のウィンドウへ、マウスとキーの操作を送る。
 
-画面を人が操作できない環境で、タブのクリックや文字入力を確かめるための道具。
-macOS / Windows では使えない。libX11 と libXtst が要る。IME は確かめられない。
+画面を人が操作できない環境で、タブのクリックや文字入力を確認するためのツール。
+macOS / Windows では使えない。libX11 と libXtst が要る。IME は確認できない。
 
   xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
     target/debug/shitagaki a.txt b.txt &

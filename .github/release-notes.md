@@ -4,8 +4,8 @@
 
 ## ダウンロード
 
-- macOS（Apple Silicon、macOS 13 以降）: `Shitagaki-<版>-macos-arm64.zip`
-- Windows（x64、Windows 10 / 11）: `Shitagaki-<版>-windows-x64.zip`
+- macOS（Apple Silicon、macOS 13 以降）: `Shitagaki-<バージョン>-macos-arm64.zip`
+- Windows（x64、Windows 10 / 11）: `Shitagaki-<バージョン>-windows-x64.zip`
 
 Intel の Mac と、ARM の Windows 向けはありません。
 

@@ -11,14 +11,14 @@ use crate::theme::{self, Theme};
 /// 右から並べる項目の間（論理ピクセル）。
 const ITEM_GAP: f32 = 24.0;
 
-/// 項目の整形結果。文字列が変わったときだけ作り直す（カーソルを動かすたびに変わるのは行と列だけ）。
+/// 項目の整形結果。文字列が変わったときだけ再作成する（カーソルを動かすたびに変わるのは行と列だけ）。
 #[derive(Default)]
 pub struct StatusBar {
     items: [Option<(String, Buffer)>; 3],
 }
 
 impl StatusBar {
-    /// 倍率が変わった。整形した文字を作り直す。
+    /// 倍率が変わった。整形した文字を再作成する。
     pub fn clear(&mut self) {
         *self = Self::default();
     }

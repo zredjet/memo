@@ -25,12 +25,12 @@ fn main() {
     println!("cargo:rerun-if-changed=build/winres.rs");
     println!("cargo:rerun-if-changed={MANIFEST}");
     println!("cargo:rerun-if-changed={ICON}");
-    // 版はワークスペースの Cargo.toml にある。変えたら作り直す。
+    // バージョンはワークスペースの Cargo.toml にある。変えたら再作成する。
     println!("cargo:rerun-if-changed=../../Cargo.toml");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    // .res をそのまま受け取れるのは MSVC のリンカー（と lld-link）。GNU の道具では .o にする手間が要るので、作らない。
+    // .res をそのまま受け取れるのは MSVC のリンカー（と lld-link）。GNU のツールでは .o にする手間が要るので、作らない。
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         println!(
             "cargo:warning=MSVC 以外の Windows 向けビルドでは、exe にバージョン情報とマニフェストを入れません"
@@ -38,12 +38,12 @@ fn main() {
         return;
     }
 
-    let version = env::var("CARGO_PKG_VERSION").expect("Cargo が版を渡す");
+    let version = env::var("CARGO_PKG_VERSION").expect("Cargo がバージョンを渡す");
     let number = |name: &str| -> u16 {
         env::var(name)
-            .expect("Cargo が版を渡す")
+            .expect("Cargo がバージョンを渡す")
             .parse()
-            .expect("版の数が 0〜65535 に収まる")
+            .expect("バージョンの数が 0〜65535 に収まる")
     };
     let numbers = [
         number("CARGO_PKG_VERSION_MAJOR"),

@@ -17,7 +17,7 @@ const NEW_TAB_WIDTH: f32 = 36.0;
 /// ホイール 1 目盛りでタブバーを動かす量。
 const WHEEL_STEP: f32 = 48.0;
 
-/// 「×」と「+」の整形結果。倍率が変わったら作り直す。
+/// 「×」と「+」の整形結果。倍率が変わったら再作成する。
 #[derive(Default)]
 pub struct Marks {
     close: Option<Buffer>,
@@ -71,7 +71,7 @@ impl Strip {
         Hover::None
     }
 
-    /// タブを並べられる幅（「+」の分を除く）。
+    /// タブを並べられる幅（「+」の幅を除く）。
     fn available(&self) -> i32 {
         self.layout.width - self.layout.px(NEW_TAB_WIDTH)
     }
@@ -158,7 +158,7 @@ impl Strip {
     }
 }
 
-/// タブバーの中身。
+/// タブバーの内容。
 pub struct Bar<'a> {
     pub layout: Layout,
     /// 横のスクロール量（`Strip`）。

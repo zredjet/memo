@@ -67,7 +67,7 @@ impl Endings {
 }
 
 /// `read_utf8_lines` が渡す行の数を数える。読む前に行の配列をちょうどの大きさで確保するために使う
-/// （少しずつ伸ばすと、作り直しのたびに古い配列が解放済みのままメモリに残る）。
+/// （少しずつ伸ばすと、再作成のたびに古い配列が解放済みのままメモリに残る）。
 pub fn count_lines<R: BufRead>(reader: R) -> io::Result<usize> {
     let mut lines = 0;
     split_lines(reader, |_, _| lines += 1)?;
@@ -75,7 +75,7 @@ pub fn count_lines<R: BufRead>(reader: R) -> io::Result<usize> {
 }
 
 /// UTF-8 のテキストを 1 行ずつ読み、行の文字列（改行を含まない）と終わり方を `on_line` へ渡す。
-/// 不正なバイトは U+FFFD に置き換え、`ReadSummary::replaced_invalid` で知らせる。
+/// 不正なバイトは U+FFFD に置き換え、`ReadSummary::replaced_invalid` で通知する。
 pub fn read_utf8_lines<R: BufRead>(
     reader: R,
     mut on_line: impl FnMut(&str, LineEnd),
@@ -122,7 +122,7 @@ fn split_lines<R: BufRead>(
 ) -> io::Result<u64> {
     let mut buf = Vec::new();
     let mut bytes = 0u64;
-    // 最後に渡した行が「改行なし」か。そうでなければ、最後に空の行を足す。
+    // 最後に渡した行が「改行なし」か。そうでなければ、最後に空の行を追加する。
     let mut ended = false;
 
     loop {
@@ -157,7 +157,7 @@ fn split_lines<R: BufRead>(
             on_line(&body[start..body.len() - 1], LineEnd::CrLf);
             ended = false;
         } else if has_lf {
-            // LF の直後の CR は LFCR の一部。次のバッファにまたがってもよいように覗いて確かめる。
+            // LF の直後の CR は LFCR の一部。次のバッファにまたがってもよいように覗いて確認する。
             let end = if reader.fill_buf()?.first() == Some(&b'\r') {
                 reader.consume(1);
                 bytes += 1;
@@ -192,7 +192,7 @@ mod tests {
         (lines, summary)
     }
 
-    /// cosmic-text 0.19 の `LineIter` と、`Buffer::set_text` が最後に空の行を足す規則を、&str の上で写したもの。
+    /// cosmic-text 0.19 の `LineIter` と、`Buffer::set_text` が最後に空の行を追加する規則を、&str の上でコピーしたもの。
     fn reference(text: &str) -> Vec<(String, LineEnd)> {
         let mut lines = Vec::new();
         let mut start = 0;
